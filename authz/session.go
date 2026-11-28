@@ -20,7 +20,7 @@ var ErrKickContended = errors.New("authz: Kick 已完成拉黑但登记未删除
 // 强踢回答「如何把他踢下线」（Kick/KickUser → 双 hash 拉黑 + 删键）。
 //
 // 哈希字段（AccessHash/RefreshHash）是 TokenHash 产出口：登记期由编排层
-// （kitx/auth）算好写入，拉黑期由注册表直接消费——原始令牌串不进登记表
+// （authx/auth）算好写入，拉黑期由注册表直接消费——原始令牌串不进登记表
 // （存储面不落明文凭据）。
 type Session struct {
 	// ID 会话 ID（登记表主键，编排层生成；同一次登录一对令牌一枚会话 ID）。
@@ -34,7 +34,7 @@ type Session struct {
 	// UA 登录客户端 UA（审计留痕；可空）。
 	UA string
 	// Username 会话归属用户名（管理端列表展示；#218）。由编排层从
-	// User.Claims["username"] 填充，kitx 不解析业务用户表；可空（调用方未注入）。
+	// User.Claims["username"] 填充，authx 不解析业务用户表；可空（调用方未注入）。
 	Username string
 	// RefreshJTI 会话对应的 refresh 令牌 jti（管理端展示与对账；可空）。
 	RefreshJTI string

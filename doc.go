@@ -21,4 +21,4 @@
 //     （fail-closed）、TokenStaleBefore 秒截断比较，纯 Go 零依赖
 //
 // 基础微工具（errors/stringx/timex/container 等）仍在 github.com/oekit/pkg。
-package kitx
+package authx

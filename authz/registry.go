@@ -15,7 +15,7 @@ import (
 )
 
 // log 是本包的懒解析日志器（SDK/基础包规范：Delegating，禁止 Default()）。
-var log = logx.Delegating("kitx/authz")
+var log = logx.Delegating("authx/authz")
 
 const (
 	// defaultStorePrefix 是 StoreRegistry 的缺省键命名空间。
@@ -51,7 +51,7 @@ type indexMount struct {
 // StoreRegistry 是基于 SessionStore 的会话注册表编排实现（#196）：把注册冲突、
 // refreshHash 唯一挂载、Kick 三态（原子认领 + 双 hash 拉黑 + 删键）与
 // KickUser 聚合计数集中在本层，下游只需实现 SessionStore（Redis 等适配器约
-// 10 行）即可替换 MemRegistry，kitx/auth.Flow 的登录/轮换/登出/强踢链路零改动。
+// 10 行）即可替换 MemRegistry，authx/auth.Flow 的登录/轮换/登出/强踢链路零改动。
 //
 // 键布局（prefix 由 WithStorePrefix 配置，缺省 authz:sess:）：
 //

@@ -163,7 +163,7 @@ func WithIssuedAt(t time.Time) SignOption {
 }
 
 // reservedClaims 是保留声明名：RFC 7519 §4.1 注册声明 + token_type（#97 双令牌
-// 分型保留名）。kitx/jwt 为它们提供专属签发通道（WithIssuer/WithSubject/
+// 分型保留名）。authx/jwt 为它们提供专属签发通道（WithIssuer/WithSubject/
 // WithAudienceClaims/WithJTI/WithNotBefore；exp/iat 由 WithTTL/WithNoExpiry 与
 // 签发时钟派生；token_type 由 Manager 盖章），业务声明不得占用这些键。
 var reservedClaims = map[string]struct{}{

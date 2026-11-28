@@ -58,20 +58,20 @@ go get github.com/oekit/authx@latest
 
 | 包 | import 路径 | 做什么 |
 |---|---|---|
-| `hash` | `github.com/oekit/kitx/hash` | `Md5Hex(s)`（32 位小写 hex）/ `Md5Bytes(b)`（16 字节）——非密码学场景专用（缓存键/幂等键/短唯一 code），输出格式稳定承诺永不更换；密码学摘要用 pkg/encoding Sha256Hex |
-| `jwt` | `github.com/oekit/kitx/jwt` | RS256：`Sign(kp, opts...)` / `Parse(token, pub, opts...)`；HS256 对称共享密钥（#86）：`NewSymmetric(secret)`（≥32 字节构造期 fail-fast）/ `SymmetricSigner.Sign(opts...)` / `ParseSymmetric(token, secret, opts...)`——两形态共享 `WithIssuer/Subject/JTI/KeyID/TTL/NoExpiry/NotBefore/Claim` 签发选项与 `WithLeeway/WithAudience/WithExpectedIssuer/WithKeyIDResolver/WithSymmetricKeyIDResolver` 解析选项，header 缺省只含 alg 不带 typ、`WithKeyID` 追加 kid（OIDC id_token/JWKS 必需），入口绑定算法（RS256 入口只认 RS256、HS256 入口只认 HS256）关死 alg 混淆；解析产物 `Claims.Header`/`Claims.KeyID` 暴露 header 快照，claims 经 `Extra` 平铺收集；`KeyPair`/`GenerateKeyPair`/`MarshalKeyPairPEM`/`ParsePrivateKey`/`ParsePublicKey`（含 X.509 证书公钥） |
-| `uidgen` | `github.com/oekit/kitx/uidgen` | `InitSnowflake(machineID)` / `SnowflakeID()`（不返错，auto-init 兜底）+ `ExtractSnowflake*` 元数据；`UUID`/`ShortUUID`/`UUIDToUpper`/`ShortUUIDToUpper`/`UUIDWithHyphen`（手写 v4，零第三方）；`ULID()`/`ULIDFromTime(t)`/`ParseULID(s)`（26 字符 ULID，Crockford Base32，字典序 = 时间序，同毫秒严格递增，与 oklog/ulid 位兼容）；`RandomHex(n)` / `RandomString(alphabet, n)`（crypto/rand，拒绝采样；RandomString 按 rune 采样产合法 UTF-8，非法入参 panic——n<=0、空 alphabet、alphabet>256 字符）+ `RandomHexE`/`RandomStringE` error 返回变体（入参防呆不变，rand 读取失败返 error）+ `RandomHexFrom`/`RandomStringFrom(io.Reader)` 显式随机源变体（nil reader panic，io.ReadFull 短读循环读满） |
-| `validator` | `github.com/oekit/kitx/validator` | `Validate(obj)` / `ValidateVar(field, tag)` / `ValidateVarNamed(field, fieldName, tag)`（struct tag；单变量校验用 Named 变体带字段名，`ValidateVar` 的字段名退化为兜底主语 "value"）；`RegisterValidation`（⚠️ 仅限 init 阶段，底层注册非并发安全）；`ValidationError.Errors()/Map()/Len()` 结构化字段错误；`SetDefault`/`Default` 可替换实现（atomic.Pointer 并发安全） |
-| `authz` | `github.com/oekit/kitx/authz` | `TokenHash(token)`（sha256hex，黑名单/会话键空间唯一产出口）；`Revoker`（Revoke/Revoked/RevokeUser/RevokedUser——token 级 + 用户级截断）+ `MemRevoker`；`Session`/`SessionRegistry`（`Register(ctx, s, ttl)` TTL=refresh 剩余寿命 / `GetByRefreshHash` 轮换认领键 / `ListByUser` 管理端枚举 / `Kick(id)` 双 hash 拉黑+删键的**原子认领**（三态返回）/ `KickUser` 强踢全会话）；#196 存储适配层：`SessionStore`（Get/SetNX/Del/SAdd/SRem/SMembers/Expire/TTL 8 方法，原子性与 TTL 语义见接口注释）+ `StoreRegistry` 编排实现（`WithStorePrefix`，键布局/操作锁文档化）+ `MemSessionStore`/`MemRegistry` 内存实现 + `authz/authztest` 契约测试套件（`authztest.Run` 下游 store 同组用例）；`RevokeToken`/`RevokedToken` 原始令牌助手；无后台 goroutine，过期惰性出清 + `Sweep` |
-| `auth` | `github.com/oekit/kitx/auth` | `NewFlow(m, sessions, revoker, WithTTL/WithRolesClaim/WithClock/WithSignOptions/WithParseOptions)`；`Flow.IssuePair(ctx, u, meta)` 签发尾段（签发+会话登记一次落地）；`Flow.RotateRefresh(ctx, repo, refresh, meta)` 轮换+防重放（先原子认领后签发，旧 refresh 单次使用，败方 `ErrReplayed`）；`Flow.Logout(ctx, access, refresh)` 双 token 撤销；`Flow.ParseAccess(ctx, access)` 资源侧消费面（分型校验+双层撤销判定）；`RevokeUser`/`Flow.RevokeUser` 改密吊销钩子（用户级截断+全会话强踢）；`IsRevoked` 组合判定；`UserRepo`（GetByID 错误分型 401/500、TouchLogin 尽力而为）；哨兵 `ErrUnauthorized`（BizError 401）/`ErrReplayed`/`ErrUserNotFound` |
-| `pwd` | `github.com/oekit/kitx/pwd` | `Policy{MinLength,MaxLength,RequireUpper/Lower/Digit/Special}.Check`（长度 rune 口径 + 复杂度 + 常见弱口令拒绝面：内嵌表/leet 归一/弱核心子串/结构性弱模式）；`CheckMinLength(pwd, min, msgFormat)`；`HistoryCheck{Count,Fetch,Match}.Check` 历史防复用（**fail-closed**，比对器注入不绑 bcrypt）；`ApplyExpiryOnLogin(ctx, days, mustChange, changedAt, persist)` 登录期过期轮换判定；`TokenStaleBefore(iat, changedAt)` 秒截断陈旧比较；违规 `Violation`（Kind 分类，Unwrap BizError 400） |
+| `hash` | `github.com/oekit/authx/hash` | `Md5Hex(s)`（32 位小写 hex）/ `Md5Bytes(b)`（16 字节）——非密码学场景专用（缓存键/幂等键/短唯一 code），输出格式稳定承诺永不更换；密码学摘要用 pkg/encoding Sha256Hex |
+| `jwt` | `github.com/oekit/authx/jwt` | RS256：`Sign(kp, opts...)` / `Parse(token, pub, opts...)`；HS256 对称共享密钥（#86）：`NewSymmetric(secret)`（≥32 字节构造期 fail-fast）/ `SymmetricSigner.Sign(opts...)` / `ParseSymmetric(token, secret, opts...)`——两形态共享 `WithIssuer/Subject/JTI/KeyID/TTL/NoExpiry/NotBefore/Claim` 签发选项与 `WithLeeway/WithAudience/WithExpectedIssuer/WithKeyIDResolver/WithSymmetricKeyIDResolver` 解析选项，header 缺省只含 alg 不带 typ、`WithKeyID` 追加 kid（OIDC id_token/JWKS 必需），入口绑定算法（RS256 入口只认 RS256、HS256 入口只认 HS256）关死 alg 混淆；解析产物 `Claims.Header`/`Claims.KeyID` 暴露 header 快照，claims 经 `Extra` 平铺收集；`KeyPair`/`GenerateKeyPair`/`MarshalKeyPairPEM`/`ParsePrivateKey`/`ParsePublicKey`（含 X.509 证书公钥） |
+| `uidgen` | `github.com/oekit/authx/uidgen` | `InitSnowflake(machineID)` / `SnowflakeID()`（不返错，auto-init 兜底）+ `ExtractSnowflake*` 元数据；`UUID`/`ShortUUID`/`UUIDToUpper`/`ShortUUIDToUpper`/`UUIDWithHyphen`（手写 v4，零第三方）；`ULID()`/`ULIDFromTime(t)`/`ParseULID(s)`（26 字符 ULID，Crockford Base32，字典序 = 时间序，同毫秒严格递增，与 oklog/ulid 位兼容）；`RandomHex(n)` / `RandomString(alphabet, n)`（crypto/rand，拒绝采样；RandomString 按 rune 采样产合法 UTF-8，非法入参 panic——n<=0、空 alphabet、alphabet>256 字符）+ `RandomHexE`/`RandomStringE` error 返回变体（入参防呆不变，rand 读取失败返 error）+ `RandomHexFrom`/`RandomStringFrom(io.Reader)` 显式随机源变体（nil reader panic，io.ReadFull 短读循环读满） |
+| `validator` | `github.com/oekit/authx/validator` | `Validate(obj)` / `ValidateVar(field, tag)` / `ValidateVarNamed(field, fieldName, tag)`（struct tag；单变量校验用 Named 变体带字段名，`ValidateVar` 的字段名退化为兜底主语 "value"）；`RegisterValidation`（⚠️ 仅限 init 阶段，底层注册非并发安全）；`ValidationError.Errors()/Map()/Len()` 结构化字段错误；`SetDefault`/`Default` 可替换实现（atomic.Pointer 并发安全） |
+| `authz` | `github.com/oekit/authx/authz` | `TokenHash(token)`（sha256hex，黑名单/会话键空间唯一产出口）；`Revoker`（Revoke/Revoked/RevokeUser/RevokedUser——token 级 + 用户级截断）+ `MemRevoker`；`Session`/`SessionRegistry`（`Register(ctx, s, ttl)` TTL=refresh 剩余寿命 / `GetByRefreshHash` 轮换认领键 / `ListByUser` 管理端枚举 / `Kick(id)` 双 hash 拉黑+删键的**原子认领**（三态返回）/ `KickUser` 强踢全会话）；#196 存储适配层：`SessionStore`（Get/SetNX/Del/SAdd/SRem/SMembers/Expire/TTL 8 方法，原子性与 TTL 语义见接口注释）+ `StoreRegistry` 编排实现（`WithStorePrefix`，键布局/操作锁文档化）+ `MemSessionStore`/`MemRegistry` 内存实现 + `authz/authztest` 契约测试套件（`authztest.Run` 下游 store 同组用例）；`RevokeToken`/`RevokedToken` 原始令牌助手；无后台 goroutine，过期惰性出清 + `Sweep` |
+| `auth` | `github.com/oekit/authx/auth` | `NewFlow(m, sessions, revoker, WithTTL/WithRolesClaim/WithClock/WithSignOptions/WithParseOptions)`；`Flow.IssuePair(ctx, u, meta)` 签发尾段（签发+会话登记一次落地）；`Flow.RotateRefresh(ctx, repo, refresh, meta)` 轮换+防重放（先原子认领后签发，旧 refresh 单次使用，败方 `ErrReplayed`）；`Flow.Logout(ctx, access, refresh)` 双 token 撤销；`Flow.ParseAccess(ctx, access)` 资源侧消费面（分型校验+双层撤销判定）；`RevokeUser`/`Flow.RevokeUser` 改密吊销钩子（用户级截断+全会话强踢）；`IsRevoked` 组合判定；`UserRepo`（GetByID 错误分型 401/500、TouchLogin 尽力而为）；哨兵 `ErrUnauthorized`（BizError 401）/`ErrReplayed`/`ErrUserNotFound` |
+| `pwd` | `github.com/oekit/authx/pwd` | `Policy{MinLength,MaxLength,RequireUpper/Lower/Digit/Special}.Check`（长度 rune 口径 + 复杂度 + 常见弱口令拒绝面：内嵌表/leet 归一/弱核心子串/结构性弱模式）；`CheckMinLength(pwd, min, msgFormat)`；`HistoryCheck{Count,Fetch,Match}.Check` 历史防复用（**fail-closed**，比对器注入不绑 bcrypt）；`ApplyExpiryOnLogin(ctx, days, mustChange, changedAt, persist)` 登录期过期轮换判定；`TokenStaleBefore(iat, changedAt)` 秒截断陈旧比较；违规 `Violation`（Kind 分类，Unwrap BizError 400） |
 
 ## 快速使用
 
 ```go
 import (
-    "github.com/oekit/kitx/uidgen"
-    "github.com/oekit/kitx/validator"
+    "github.com/oekit/authx/uidgen"
+    "github.com/oekit/authx/validator"
 )
 
 // 唯一 ID
@@ -108,7 +108,7 @@ if err := validator.Validate(&req); err != nil {
   dependabot 升级通道。
 - **为什么 ULID 手写**：ULID 是公开规范（Crockford Base32 + 48 bit 毫秒
   时间戳 + 80 bit 熵），实现只需 `crypto/rand` + 标准库位运算；而
-  oklog/ulid 会给本仓引入一个第三方依赖通道（`kitx` 的依赖面因此多一个
+  oklog/ulid 会给本仓引入一个第三方依赖通道（`authx` 的依赖面因此多一个
   外部模块）。位布局与 oklog/ulid **逐位兼容**（测试用其权威向量钉死），
   消费方若已用 oklog/ulid，两边生成的 ID 可互认。
 

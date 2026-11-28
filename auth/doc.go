@@ -1,6 +1,6 @@
 // Package auth 提供认证流编排原语（#120）：access+refresh 签发尾段、refresh
 // 轮换（旧令牌防重放）、登出双 token 撤销、改密陈旧吊销钩子（#121）——安全
-// 不变式的单点实现，基于 kitx/jwt（签发/校验）与 kitx/authz（状态面）。
+// 不变式的单点实现，基于 authx/jwt（签发/校验）与 authx/authz（状态面）。
 //
 // #120 的缺口：认证流的编排语义是安全不变式——轮换必踢旧会话、GetByID 错误
 // 分型 401/500、TouchLogin 尽力而为、登出双 token 撤销——下游（zeus 3 认证
