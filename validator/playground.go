@@ -12,7 +12,7 @@ import (
 )
 
 // log 是本包的懒解析日志器（SDK/基础包规范：Delegating，禁止 Default()）。
-var log = logx.Delegating("kitx/validator")
+var log = logx.Delegating("authx/validator")
 
 // PlaygroundValidator 是基于 go-playground/validator 的验证器实现。
 type PlaygroundValidator struct {

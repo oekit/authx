@@ -10,7 +10,7 @@ import (
 )
 
 // SessionStore 是 SessionRegistry 编排层依赖的最小存储面（#196）：键值 +
-// 集合 + TTL 原语。kitx 只依赖这 8 个方法，下游把 Redis 等持久存储包成
+// 集合 + TTL 原语。authx 只依赖这 8 个方法，下游把 Redis 等持久存储包成
 // 10 来行适配器即可复用整套注册/轮换/强踢编排（StoreRegistry）。
 //
 // 键由编排层生成（含 WithStorePrefix 命名空间），对 store 实现是不透明字符串；

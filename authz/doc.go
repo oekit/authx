@@ -1,9 +1,9 @@
 // Package authz 提供双 token 的**状态面**原语（#119）：撤销黑名单（token 级 /
-// 用户级）与在线会话注册表（设备/会话维度登记、枚举、强踢），与 kitx/jwt 的
+// 用户级）与在线会话注册表（设备/会话维度登记、枚举、强踢），与 authx/jwt 的
 // 校验面（ParseTyped 等）组合消费——jwt 只管「令牌是不是我签的、过没过期」，
 // 本包回答「这枚令牌还能不能用」「某用户在哪些设备在线」「如何把他踢下线」。
 //
-// #119 的缺口：kitx/jwt pair.go 明文把撤销黑名单等有状态部分留在平台层，下游
+// #119 的缺口：authx/jwt pair.go 明文把撤销黑名单等有状态部分留在平台层，下游
 // （zeus 4 服务）只能手搓两份拷贝靠注释对齐哈希口径，漂移即强踢失效。本包把
 // 「必须单点」的键空间/哈希约定收进库层：
 //
@@ -24,7 +24,7 @@
 //     索引实现；
 //   - authz/authztest 是对外契约测试套件：下游把自己的 SessionStore 实现塞进
 //     authztest.Run，即可覆盖原语语义与注册表行为（重复 ID、refreshHash 已挂载、
-//     Kick 三态/拉黑命中、KickUser 聚合计数等）。kitx 自身用它回归
+//     Kick 三态/拉黑命中、KickUser 聚合计数等）。authx 自身用它回归
 //     MemSessionStore。
 //
 // 撤销语义两层：
@@ -37,7 +37,7 @@
 //
 // 会话语义（SessionRegistry）：Register 登记（TTL=refresh 剩余寿命）、
 // ListByUser 管理端枚举、Kick 单会话强踢（**双 hash 拉黑 + 删键**，原子认领
-// 语义供 refresh 轮换防重放拍板）、KickUser 全会话强踢。编排层（kitx/auth）
+// 语义供 refresh 轮换防重放拍板）、KickUser 全会话强踢。编排层（authx/auth）
 // 在此之上交付签发尾段/轮换/登出/改密吊销的单点语义。
 //
 // 并发契约：MemRevoker / MemRegistry / MemSessionStore / StoreRegistry 全方法

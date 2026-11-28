@@ -131,8 +131,8 @@ func TestSnowflakeLogsFlowThroughLogxBackend(t *testing.T) {
 		if !strings.Contains(out, "MACHINE_ID not set") {
 			t.Fatalf("告警必须落 logx 后端（#145：不再直连 slog），got %q", out)
 		}
-		if !strings.Contains(out, "kitx/uidgen") {
-			t.Fatalf("告警必须带组件名 kitx/uidgen（Delegating 懒解析），got %q", out)
+		if !strings.Contains(out, "authx/uidgen") {
+			t.Fatalf("告警必须带组件名 authx/uidgen（Delegating 懒解析），got %q", out)
 		}
 	})
 

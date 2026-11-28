@@ -19,7 +19,7 @@
 // 非 zxcvbn 级熵评估——纯 Go 零依赖是本包的边界（哈希比对器 Matcher 由调用
 // 方注入，典型 bcrypt.CompareHashAndPassword 包装，库层不绑哈希算法）。
 //
-// 改密陈旧吊销（改密后旧 token 失效）的编排钩子在 kitx/auth.RevokeUser——
-// 落到 kitx/authz 的用户级撤销黑名单；本包的 TokenStaleBefore 是其判定口径
+// 改密陈旧吊销（改密后旧 token 失效）的编排钩子在 authx/auth.RevokeUser——
+// 落到 authx/authz 的用户级撤销黑名单；本包的 TokenStaleBefore 是其判定口径
 // 的单点实现（authz.RevokedUser 复用同一份）。
 package pwd
