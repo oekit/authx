@@ -1,3 +1,9 @@
+## [v0.15.0] — 2026-11-29
+
+- fix(authx)!: kitx→authx 改名残留清理（#261）——根包 package kitx→authx（零导入者）；README 组成表与快速使用示例的 oekit/kitx 旧路径全修（旧路径编译不过）；4 处 logx.Delegating("kitx/*")→"authx/*"（**观测面 breaking**：日志流组件名变更，Loki/ES 查询与 dashboard 需同步，测试钉已跟）；13 文件 godoc 注释指代同步。改名历史叙述保留。
+
+关联问题单：authx#261。
+
 ## [v0.14.0] — 2026-11-23
 
 - **破坏性变更**：仓与 module 改名 kitx → authx——module path 由 github.com/oekit/kitx 改为 github.com/oekit/authx（消除与 RPC 框架仓 kitex 的一字之差误查面）。消费方须把 import 前缀与 require 一并改到新路径并抬到 v0.14.0；旧路径 github.com/oekit/kitx 冻结在 v0.13.0（该版本 go.mod 声明旧路径，仍可解析但不再出新版本）。
