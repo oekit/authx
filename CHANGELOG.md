@@ -1,8 +1,9 @@
-## [Unreleased]
+## [v0.16.0] — 2026-11-30
 
-- feat(identity)（#269，2026-11-28 治理审计 §4.1）：新增协议中立**身份契约**子包 `identity`——`Subject{UserID,Roles,Claims}`（纯身份，路由数据不进身份结构）+ `RequestInfo{Method,Path}`（路由投影）+ `Authorizer.Authorize(ctx, sub, req)` / `TokenVerifier.Verify(ctx, req, token)` 接口（401/403/500 错误分型契约）+ `AuthorizerFunc`/`TokenVerifierFunc` 闭包形态 + 哨兵 `ErrInvalidToken`（401）/`ErrForbidden`（403）。零框架依赖（不 import 任何 HTTP/RPC 框架类型，go.mod 零新增 require），authx 生态实现面向它编程，oekit/middleware 经 `mw.NewAuthxAuthorizer`/`mw.NewAuthxTokenVerifier` 薄适配壳接入——两条身份栈共享契约，业务不再手搬 Claims。纯新增，零存量签名变更。
+- feat(identity): 新增 authx/identity 中立身份契约包（#269，PR #270）——Subject/RequestInfo/Authorizer/TokenVerifier 四契约 + AuthorizerFunc/TokenVerifierFunc 闭包形态 + ErrInvalidToken/ErrForbidden 哨兵；stdlib-only 零新增 require、零 hertz 类型（身份提供方仓可实现自身契约，治理审计 §4.1 身份栈打通的前半程）。配套：middleware#343 的 RequestContext 适配壳（NewAuthxAuthorizer/NewAuthxTokenVerifier）消费本契约。
 
 关联问题单：authx#269。
+
 
 ## [v0.15.0] — 2026-11-29
 
