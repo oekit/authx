@@ -1,3 +1,9 @@
+## [Unreleased]
+
+- feat(identity)（#269，2026-11-28 治理审计 §4.1）：新增协议中立**身份契约**子包 `identity`——`Subject{UserID,Roles,Claims}`（纯身份，路由数据不进身份结构）+ `RequestInfo{Method,Path}`（路由投影）+ `Authorizer.Authorize(ctx, sub, req)` / `TokenVerifier.Verify(ctx, req, token)` 接口（401/403/500 错误分型契约）+ `AuthorizerFunc`/`TokenVerifierFunc` 闭包形态 + 哨兵 `ErrInvalidToken`（401）/`ErrForbidden`（403）。零框架依赖（不 import 任何 HTTP/RPC 框架类型，go.mod 零新增 require），authx 生态实现面向它编程，oekit/middleware 经 `mw.NewAuthxAuthorizer`/`mw.NewAuthxTokenVerifier` 薄适配壳接入——两条身份栈共享契约，业务不再手搬 Claims。纯新增，零存量签名变更。
+
+关联问题单：authx#269。
+
 ## [v0.15.0] — 2026-11-29
 
 - fix(authx)!: kitx→authx 改名残留清理（#261）——根包 package kitx→authx（零导入者）；README 组成表与快速使用示例的 oekit/kitx 旧路径全修（旧路径编译不过）；4 处 logx.Delegating("kitx/*")→"authx/*"（**观测面 breaking**：日志流组件名变更，Loki/ES 查询与 dashboard 需同步，测试钉已跟）；13 文件 godoc 注释指代同步。改名历史叙述保留。

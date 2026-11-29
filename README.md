@@ -1,6 +1,6 @@
 # authx（原 kitx，2026-11-23 改名）
 
-> 标识与校验——Snowflake / ULID / UUID / 随机串 + 非密码学哈希助手 + go-playground/validator 门面 + JWT（RS256 非对称 / HS256 对称共享密钥）+ 认证原语三件套（authz 状态面 / auth 认证流编排 / pwd 密码策略）
+> 标识与校验——Snowflake / ULID / UUID / 随机串 + 非密码学哈希助手 + go-playground/validator 门面 + JWT（RS256 非对称 / HS256 对称共享密钥）+ 认证原语三件套（authz 状态面 / auth 认证流编排 / pwd 密码策略）+ identity 协议中立身份契约（#269，打通 middleware 身份栈）
 
 > 🌐 项目主页：**https://oekit.github.io/** · 名称由来：**O**pen **E**asy **Kit**（开源 · 易用 · 工具集合）
 > 🤖 AI Agent：本仓规范与硬规则见 [AGENTS.md](AGENTS.md)；机器可读索引见 [llms.txt](https://oekit.github.io/llms.txt)（接口签名以源码为准）。
@@ -48,6 +48,12 @@ go get github.com/oekit/authx@latest
   资源侧消费面、改密吊销钩子 `RevokeUser`（落到 authz 用户级黑名单+强踢）；
   错误分型 401/500 单点（`ErrUnauthorized` BizError 401 / `ErrReplayed` /
   `ErrUserNotFound`），下游只留 `UserRepo` 仓储适配器
+- `identity` —— 协议中立**身份契约**（#269，治理审计 §4.1）：`Subject`
+  （UserID/Roles/Claims，纯身份不带路由数据）+ `RequestInfo`（Method/Path
+  路由投影）+ `Authorizer` / `TokenVerifier` 接口与 `AuthorizerFunc` /
+  `TokenVerifierFunc` 闭包形态 + `ErrInvalidToken`/`ErrForbidden` 401/403
+  语义哨兵——零框架依赖（不 import 任何 HTTP/RPC 框架类型），authx 生态
+  实现面向它编程，middleware 经薄适配壳接入
 - `pwd` —— 密码策略与改密陈旧判定（纯 Go 零依赖）：`Policy.Check`（长度/复杂度/
   常见弱口令拒绝面）、`CheckMinLength`、`HistoryCheck` 历史防复用（fail-closed：
   历史查询失败≠放行）、`ApplyExpiryOnLogin` 登录期过期轮换判定、
@@ -65,6 +71,7 @@ go get github.com/oekit/authx@latest
 | `authz` | `github.com/oekit/authx/authz` | `TokenHash(token)`（sha256hex，黑名单/会话键空间唯一产出口）；`Revoker`（Revoke/Revoked/RevokeUser/RevokedUser——token 级 + 用户级截断）+ `MemRevoker`；`Session`/`SessionRegistry`（`Register(ctx, s, ttl)` TTL=refresh 剩余寿命 / `GetByRefreshHash` 轮换认领键 / `ListByUser` 管理端枚举 / `Kick(id)` 双 hash 拉黑+删键的**原子认领**（三态返回）/ `KickUser` 强踢全会话）；#196 存储适配层：`SessionStore`（Get/SetNX/Del/SAdd/SRem/SMembers/Expire/TTL 8 方法，原子性与 TTL 语义见接口注释）+ `StoreRegistry` 编排实现（`WithStorePrefix`，键布局/操作锁文档化）+ `MemSessionStore`/`MemRegistry` 内存实现 + `authz/authztest` 契约测试套件（`authztest.Run` 下游 store 同组用例）；`RevokeToken`/`RevokedToken` 原始令牌助手；无后台 goroutine，过期惰性出清 + `Sweep` |
 | `auth` | `github.com/oekit/authx/auth` | `NewFlow(m, sessions, revoker, WithTTL/WithRolesClaim/WithClock/WithSignOptions/WithParseOptions)`；`Flow.IssuePair(ctx, u, meta)` 签发尾段（签发+会话登记一次落地）；`Flow.RotateRefresh(ctx, repo, refresh, meta)` 轮换+防重放（先原子认领后签发，旧 refresh 单次使用，败方 `ErrReplayed`）；`Flow.Logout(ctx, access, refresh)` 双 token 撤销；`Flow.ParseAccess(ctx, access)` 资源侧消费面（分型校验+双层撤销判定）；`RevokeUser`/`Flow.RevokeUser` 改密吊销钩子（用户级截断+全会话强踢）；`IsRevoked` 组合判定；`UserRepo`（GetByID 错误分型 401/500、TouchLogin 尽力而为）；哨兵 `ErrUnauthorized`（BizError 401）/`ErrReplayed`/`ErrUserNotFound` |
 | `pwd` | `github.com/oekit/authx/pwd` | `Policy{MinLength,MaxLength,RequireUpper/Lower/Digit/Special}.Check`（长度 rune 口径 + 复杂度 + 常见弱口令拒绝面：内嵌表/leet 归一/弱核心子串/结构性弱模式）；`CheckMinLength(pwd, min, msgFormat)`；`HistoryCheck{Count,Fetch,Match}.Check` 历史防复用（**fail-closed**，比对器注入不绑 bcrypt）；`ApplyExpiryOnLogin(ctx, days, mustChange, changedAt, persist)` 登录期过期轮换判定；`TokenStaleBefore(iat, changedAt)` 秒截断陈旧比较；违规 `Violation`（Kind 分类，Unwrap BizError 400） |
+| `identity` | `github.com/oekit/authx/identity` | 协议中立身份契约（#269）：`Subject{UserID,Roles,Claims}`（纯身份，路由数据不进身份结构）+ `RequestInfo{Method,Path}` + `Authorizer.Authorize(ctx, sub, req)` / `TokenVerifier.Verify(ctx, req, token)` 接口（401/403/500 错误分型契约注释在接口上）+ `AuthorizerFunc`/`TokenVerifierFunc` 闭包形态 + 哨兵 `ErrInvalidToken`（401）/`ErrForbidden`（403）——零框架依赖，middleware 侧 `mw.NewAuthxAuthorizer`/`mw.NewAuthxTokenVerifier` 薄适配接入 |
 
 ## 快速使用
 

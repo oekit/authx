@@ -4,7 +4,7 @@
 > 当前版本：`v0.15.0` · module：`github.com/oekit/authx`（2026-11-23 自 kitx 改名，消除与 RPC 框架仓 kitex 的一字之差误查面） · org：[oekit = Open Easy Kit](https://oekit.github.io)
 
 ## 本仓包含
-`./`、`hash/`、`uidgen/`、`validator/`、`jwt/`、`authz/`、`auth/`、`pwd/`
+`./`、`hash/`、`uidgen/`、`validator/`、`jwt/`、`authz/`、`auth/`、`identity/`、`pwd/`
 
 ## 硬规则速览（全矩阵适用）
 
