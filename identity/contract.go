@@ -89,8 +89,8 @@ func (f AuthorizerFunc) Authorize(ctx context.Context, sub Subject, req RequestI
 
 // AuthorizerFunc/TokenVerifierFunc 的接口满足性编译断言。
 var (
-	_ Authorizer     = AuthorizerFunc(nil)
-	_ TokenVerifier  = TokenVerifierFunc(nil)
+	_ Authorizer    = AuthorizerFunc(nil)
+	_ TokenVerifier = TokenVerifierFunc(nil)
 )
 
 // TokenVerifierFunc 把普通函数适配成 TokenVerifier（闭包注入形态）：
