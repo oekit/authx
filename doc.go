@@ -17,6 +17,10 @@
 //     （token 级/用户级）、在线会话注册表（强踢），接口化存储 + 内存实现
 //   - auth：认证流编排（#120/#121）——签发尾段、refresh 轮换防重放、登出
 //     双 token 撤销、改密吊销钩子，错误分型 401/500 单点
+//   - identity：协议中立身份契约（#269，2026-11-28 治理审计 §4.1）——
+//     Subject/RequestInfo/Authorizer/TokenVerifier 零框架依赖形状单点，
+//     authx 生态实现面向它编程，middleware 经薄适配壳接入（两条身份栈
+//     共享契约，业务不再手搬 Claims）
 //   - pwd：密码策略与改密陈旧判定（#121）——弱口令拒绝面、历史防复用
 //     （fail-closed）、TokenStaleBefore 秒截断比较，纯 Go 零依赖
 //
