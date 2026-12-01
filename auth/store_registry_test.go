@@ -8,6 +8,7 @@ import (
 
 	"github.com/oekit/authx/authz"
 	"github.com/oekit/authx/jwt"
+	"github.com/oekit/pkg/timex/clocktest"
 )
 
 // #196 验收：下游把 MemRegistry 换成「SessionStore + StoreRegistry 编排」后，
@@ -15,7 +16,7 @@ import (
 // authz.SessionRegistry 契约）。
 func TestFlowWithStoreRegistry(t *testing.T) {
 	ctx := context.Background()
-	clk := newTestClock()
+	clk := clocktest.NewFakeClock(clocktest.TestEpoch())
 	rev := authz.NewMemRevoker(authz.WithRevokerClock(clk.Now))
 	store := authz.NewMemSessionStore(authz.WithSessionStoreClock(clk.Now))
 	reg, err := authz.NewStoreRegistry(rev, store)
