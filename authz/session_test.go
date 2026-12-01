@@ -9,6 +9,7 @@ import (
 	"time"
 
 	bizerrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/timex/clocktest"
 )
 
 // newTestSession 造一条合法登记项（hash 已按 TokenHash 口径）。
@@ -66,7 +67,7 @@ func TestMemRegistryRegisterValidation(t *testing.T) {
 // GetByRefreshHash：轮换认领前置——命中/不在/过期三态。
 func TestMemRegistryGetByRefreshHash(t *testing.T) {
 	ctx := context.Background()
-	clk := newFakeClock(time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC))
+	clk := clocktest.NewFakeClock(clocktest.TestEpoch())
 	reg := NewMemRegistry(NewMemRevoker(), WithRegistryClock(clk.Now))
 	s := newTestSession("s1", "u1", "refresh-1")
 	if err := reg.Register(ctx, s, time.Hour); err != nil {
@@ -92,7 +93,7 @@ func TestMemRegistryGetByRefreshHash(t *testing.T) {
 // 返回快照。
 func TestMemRegistryListByUser(t *testing.T) {
 	ctx := context.Background()
-	clk := newFakeClock(time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC))
+	clk := clocktest.NewFakeClock(clocktest.TestEpoch())
 	reg := NewMemRegistry(NewMemRevoker(), WithRegistryClock(clk.Now))
 
 	s1 := newTestSession("s1", "u1", "refresh-1")
@@ -180,7 +181,7 @@ func TestMemRegistryKickEmptyHashes(t *testing.T) {
 // 过期会话 Kick 视为不在（(false, nil)），顺带出清。
 func TestMemRegistryKickExpiredSession(t *testing.T) {
 	ctx := context.Background()
-	clk := newFakeClock(time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC))
+	clk := clocktest.NewFakeClock(clocktest.TestEpoch())
 	reg := NewMemRegistry(NewMemRevoker(), WithRegistryClock(clk.Now))
 	s := newTestSession("s1", "u1", "refresh-1")
 	if err := reg.Register(ctx, s, time.Minute); err != nil {
@@ -415,7 +416,7 @@ func TestMemRegistryKickUserVsKickRace(t *testing.T) {
 // Sweep：过期登记回收（读判本就视为不在）。
 func TestMemRegistrySweep(t *testing.T) {
 	ctx := context.Background()
-	clk := newFakeClock(time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC))
+	clk := clocktest.NewFakeClock(clocktest.TestEpoch())
 	reg := NewMemRegistry(NewMemRevoker(), WithRegistryClock(clk.Now))
 	s := newTestSession("s1", "u1", "refresh-1")
 	if err := reg.Register(ctx, s, time.Minute); err != nil {

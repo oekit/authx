@@ -11,29 +11,8 @@ import (
 	"github.com/oekit/authx/authz"
 	"github.com/oekit/authx/jwt"
 	bizerrors "github.com/oekit/pkg/errors"
+	"github.com/oekit/pkg/timex/clocktest"
 )
-
-// testClock 假时钟（互斥保护，-race 下并发读安全）。
-type testClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newTestClock() *testClock {
-	return &testClock{now: time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)}
-}
-
-func (c *testClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *testClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
 
 // fakeRepo UserRepo 测试替身（错误注入 + 调用计数）。
 type fakeRepo struct {
@@ -76,13 +55,13 @@ func (f *fakeRepo) TouchLogin(_ context.Context, _ string) error {
 }
 
 // newTestFlow 装配一套 HS256 + 内存状态面的 Flow。
-func newTestFlow(t *testing.T, opts ...FlowOption) (*Flow, *authz.MemRevoker, *authz.MemRegistry, *testClock) {
+func newTestFlow(t *testing.T, opts ...FlowOption) (*Flow, *authz.MemRevoker, *authz.MemRegistry, *clocktest.FakeClock) {
 	t.Helper()
 	m, err := jwt.NewManagerHS256([]byte("0123456789abcdef0123456789abcdef"))
 	if err != nil {
 		t.Fatalf("NewManagerHS256() error = %v", err)
 	}
-	clk := newTestClock()
+	clk := clocktest.NewFakeClock(clocktest.TestEpoch())
 	rev := authz.NewMemRevoker(authz.WithRevokerClock(clk.Now))
 	reg := authz.NewMemRegistry(rev, authz.WithRegistryClock(clk.Now))
 	base := []FlowOption{WithTTL(15*time.Minute, 24*time.Hour), WithClock(clk.Now)}
