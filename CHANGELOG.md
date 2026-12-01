@@ -1,4 +1,4 @@
-## [v0.17.0] - 2026-12-01
+## [v0.17.0] — 2026-12-01
 
 - feat(uidgen): Snowflake 墙钟读取缝 WithNowFunc——#72/#189 回拨路径可确定性测试（2026-12-01 基础族审计条目 6，authx#278）：next() 内 time.Now().UnixMilli() 硬编码换 nowMs 缝（ulid ulidNow 同款模式，pkg/timex/clocktest 基座后续挂载点）；注入受控时刻序列即可确定性驱动容忍等待/超限进位/退出进位三分支，缺省回落真实时钟，生产面零行为变化（additive）；附缝驱动三分支确定性回归（-race）
 
