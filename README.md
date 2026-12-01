@@ -66,7 +66,7 @@ go get github.com/oekit/authx@v0.17.0
 |---|---|---|
 | `hash` | `github.com/oekit/authx/hash` | `Md5Hex(s)`（32 位小写 hex）/ `Md5Bytes(b)`（16 字节）——非密码学场景专用（缓存键/幂等键/短唯一 code），输出格式稳定承诺永不更换；密码学摘要用 pkg/encoding Sha256Hex |
 | `jwt` | `github.com/oekit/authx/jwt` | RS256：`Sign(kp, opts...)` / `Parse(token, pub, opts...)`；HS256 对称共享密钥（#86）：`NewSymmetric(secret)`（≥32 字节构造期 fail-fast）/ `SymmetricSigner.Sign(opts...)` / `ParseSymmetric(token, secret, opts...)`——两形态共享 `WithIssuer/Subject/JTI/KeyID/TTL/NoExpiry/NotBefore/Claim` 签发选项与 `WithLeeway/WithAudience/WithExpectedIssuer/WithKeyIDResolver/WithSymmetricKeyIDResolver` 解析选项，header 缺省只含 alg 不带 typ、`WithKeyID` 追加 kid（OIDC id_token/JWKS 必需），入口绑定算法（RS256 入口只认 RS256、HS256 入口只认 HS256）关死 alg 混淆；解析产物 `Claims.Header`/`Claims.KeyID` 暴露 header 快照，claims 经 `Extra` 平铺收集；`KeyPair`/`GenerateKeyPair`/`MarshalKeyPairPEM`/`ParsePrivateKey`/`ParsePublicKey`（含 X.509 证书公钥） |
-| `uidgen` | `github.com/oekit/authx/uidgen` | `InitSnowflake(machineID)` / `SnowflakeID()`（不返错，auto-init 兜底）+ `ExtractSnowflake*` 元数据；`UUID`/`ShortUUID`/`UUIDToUpper`/`ShortUUIDToUpper`/`UUIDWithHyphen`（手写 v4，零第三方）；`ULID()`/`ULIDFromTime(t)`/`ParseULID(s)`（26 字符 ULID，Crockford Base32，字典序 = 时间序，同毫秒严格递增，与 oklog/ulid 位兼容）；`RandomHex(n)` / `RandomString(alphabet, n)`（crypto/rand，拒绝采样；RandomString 按 rune 采样产合法 UTF-8，非法入参 panic——n<=0、空 alphabet、alphabet>256 字符）+ `RandomHexE`/`RandomStringE` error 返回变体（入参防呆不变，rand 读取失败返 error）+ `RandomHexFrom`/`RandomStringFrom(io.Reader)` 显式随机源变体（nil reader panic，io.ReadFull 短读循环读满） |
+| `uidgen` | `github.com/oekit/authx/uidgen` | `InitSnowflake(machineID) error`（fail-closed：machineID 越界/重复初始化返 error）/ `SnowflakeID()`（不返错，auto-init 兜底）+ `ExtractSnowflake*` 元数据；`UUID`/`ShortUUID`/`UUIDToUpper`/`ShortUUIDToUpper`/`UUIDWithHyphen`（手写 v4，零第三方）；`ULID()`/`ULIDFromTime(t)`/`ParseULID(s)`（26 字符 ULID，Crockford Base32，字典序 = 时间序，同毫秒严格递增，与 oklog/ulid 位兼容）；`RandomHex(n)` / `RandomString(alphabet, n)`（crypto/rand，拒绝采样；RandomString 按 rune 采样产合法 UTF-8，非法入参 panic——n<=0、空 alphabet、alphabet>256 字符）+ `RandomHexE`/`RandomStringE` error 返回变体（入参防呆不变，rand 读取失败返 error）+ `RandomHexFrom`/`RandomStringFrom(io.Reader)` 显式随机源变体（nil reader panic，io.ReadFull 短读循环读满） |
 | `validator` | `github.com/oekit/authx/validator` | `Validate(obj)` / `ValidateVar(field, tag)` / `ValidateVarNamed(field, fieldName, tag)`（struct tag；单变量校验用 Named 变体带字段名，`ValidateVar` 的字段名退化为兜底主语 "value"）；`RegisterValidation`（⚠️ 仅限 init 阶段，底层注册非并发安全）；`ValidationError.Errors()/Map()/Len()` 结构化字段错误；`SetDefault`/`Default` 可替换实现（atomic.Pointer 并发安全） |
 | `authz` | `github.com/oekit/authx/authz` | `TokenHash(token)`（sha256hex，黑名单/会话键空间唯一产出口）；`Revoker`（Revoke/Revoked/RevokeUser/RevokedUser——token 级 + 用户级截断）+ `MemRevoker`；`Session`/`SessionRegistry`（`Register(ctx, s, ttl)` TTL=refresh 剩余寿命 / `GetByRefreshHash` 轮换认领键 / `ListByUser` 管理端枚举 / `Kick(id)` 双 hash 拉黑+删键的**原子认领**（三态返回）/ `KickUser` 强踢全会话）；#196 存储适配层：`SessionStore`（Get/SetNX/Del/SAdd/SRem/SMembers/Expire/TTL 8 方法，原子性与 TTL 语义见接口注释）+ `StoreRegistry` 编排实现（`WithStorePrefix`，键布局/操作锁文档化）+ `MemSessionStore`/`MemRegistry` 内存实现 + `authz/authztest` 契约测试套件（`authztest.Run` 下游 store 同组用例）；`RevokeToken`/`RevokedToken` 原始令牌助手；无后台 goroutine，过期惰性出清 + `Sweep` |
 | `auth` | `github.com/oekit/authx/auth` | `NewFlow(m, sessions, revoker, WithTTL/WithRolesClaim/WithClock/WithSignOptions/WithParseOptions)`；`Flow.IssuePair(ctx, u, meta)` 签发尾段（签发+会话登记一次落地）；`Flow.RotateRefresh(ctx, repo, refresh, meta)` 轮换+防重放（先原子认领后签发，旧 refresh 单次使用，败方 `ErrReplayed`）；`Flow.Logout(ctx, access, refresh)` 双 token 撤销；`Flow.ParseAccess(ctx, access)` 资源侧消费面（分型校验+双层撤销判定）；`RevokeUser`/`Flow.RevokeUser` 改密吊销钩子（用户级截断+全会话强踢）；`IsRevoked` 组合判定；`UserRepo`（GetByID 错误分型 401/500、TouchLogin 尽力而为）；哨兵 `ErrUnauthorized`（BizError 401）/`ErrReplayed`/`ErrUserNotFound` |
@@ -82,7 +82,9 @@ import (
 )
 
 // 唯一 ID
-uidgen.InitSnowflake(7)          // 一次性初始化, machineID ∈ [0, 1023]
+if err := uidgen.InitSnowflake(7); err != nil { // 一次性初始化, machineID ∈ [0, 1023]
+	log.Fatal(err)
+}
 id := uidgen.SnowflakeID()       // int64
 uid := uidgen.UUID()             // 32 位无连字符 v4 UUID
 secret := uidgen.RandomHex(32)   // 64 字符高熵随机串
@@ -110,7 +112,7 @@ if err := validator.Validate(&req); err != nil {
 - **为什么 validator 依赖 `pkg/errors`**：`ValidationError.Unwrap` 返回
   BizError(400)，让 `middleware.Fail` / `gormx` / `kitex bridge` 的错误映射链
   把参数错误归为 HTTP 400 而非 500——这是行为契约，不能断。
-- **为什么 UUID 手写**：v4 只需 16 随机字节 + version/variant 位，引整个
+- **为什么 UUID 收编进 pkg/stringx 单源**：v4 只需 16 随机字节 + version/variant 位，引整个
   google/uuid（解析/各版本/marshal）为单一生成场景不划算，且少一个
   dependabot 升级通道。
 - **为什么 ULID 手写**：ULID 是公开规范（Crockford Base32 + 48 bit 毫秒
