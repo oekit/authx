@@ -6,27 +6,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/oekit/pkg/timex/clocktest"
 )
-
-// fakeClock 假时钟（互斥保护，-race 下并发读安全）。
-type fakeClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func newFakeClock(t time.Time) *fakeClock { return &fakeClock{now: t} }
-
-func (c *fakeClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *fakeClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
 
 // TokenHash 是键空间唯一产出口：sha256hex 小写，已知向量钉死口径。
 func TestTokenHashKnownVector(t *testing.T) {
@@ -70,7 +52,7 @@ func TestMemRevokerTokenLevel(t *testing.T) {
 // TTL 生命周期：条目 TTL=剩余寿命，到点即出清（过期令牌本就被 exp 拒绝）。
 func TestMemRevokerTTLExpiry(t *testing.T) {
 	ctx := context.Background()
-	clk := newFakeClock(time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC))
+	clk := clocktest.NewFakeClock(clocktest.TestEpoch())
 	r := NewMemRevoker(WithRevokerClock(clk.Now))
 	if err := r.Revoke(ctx, "h1", time.Hour); err != nil {
 		t.Fatalf("Revoke() error = %v", err)
@@ -173,7 +155,7 @@ func TestMemRevokerTokenHelpers(t *testing.T) {
 // Sweep 只影响内存占用（过期条目读判本就视为不在），用户级截断点不回收。
 func TestMemRevokerSweep(t *testing.T) {
 	ctx := context.Background()
-	clk := newFakeClock(time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC))
+	clk := clocktest.NewFakeClock(clocktest.TestEpoch())
 	r := NewMemRevoker(WithRevokerClock(clk.Now))
 	if err := r.Revoke(ctx, "h1", time.Hour); err != nil {
 		t.Fatal(err)
