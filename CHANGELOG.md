@@ -1,3 +1,7 @@
+## [v0.17.0] - 2026-12-01
+
+- feat(uidgen): Snowflake 墙钟读取缝 WithNowFunc——#72/#189 回拨路径可确定性测试（2026-12-01 基础族审计条目 6，authx#278）：next() 内 time.Now().UnixMilli() 硬编码换 nowMs 缝（ulid ulidNow 同款模式，pkg/timex/clocktest 基座后续挂载点）；注入受控时刻序列即可确定性驱动容忍等待/超限进位/退出进位三分支，缺省回落真实时钟，生产面零行为变化（additive）；附缝驱动三分支确定性回归（-race）
+
 ## [v0.16.0] — 2026-11-30
 
 - feat(identity): 新增 authx/identity 中立身份契约包（#269，PR #270）——Subject/RequestInfo/Authorizer/TokenVerifier 四契约 + AuthorizerFunc/TokenVerifierFunc 闭包形态 + ErrInvalidToken/ErrForbidden 哨兵；stdlib-only 零新增 require、零 hertz 类型（身份提供方仓可实现自身契约，治理审计 §4.1 身份栈打通的前半程）。配套：middleware#343 的 RequestContext 适配壳（NewAuthxAuthorizer/NewAuthxTokenVerifier）消费本契约。
