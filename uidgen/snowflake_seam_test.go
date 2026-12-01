@@ -73,8 +73,8 @@ func TestSnowflake_Next_SeamDrivenSynthetic(t *testing.T) {
 		return feed[len(feed)-1]
 	}
 
-	_ = s.next()      // base，正常
-	syn := s.next()   // 回拨 1h → 进位生成（合成时刻 = base）
+	_ = s.next()    // base，正常
+	syn := s.next() // 回拨 1h → 进位生成（合成时刻 = base）
 	select {
 	case back := <-backCh:
 		if back != time.Hour {
