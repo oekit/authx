@@ -74,6 +74,20 @@ type Snowflake struct {
 	clockBackTolerance time.Duration
 	onClockBack        func(back time.Duration)
 	synthetic          bool
+	// nowMs 是墙钟毫秒读取缝（2026-12-01 基础族审计条目 6：#72/#189 回拨
+	// 路径此前只能靠真实时钟测试；ulid 的 ulidNow 同款缝模式）。缺省
+	// time.Now().UnixMilli；测试注入受控序列即可确定性驱动容忍等待/进位
+	// 生成/退出进位三分支，也是后续 timex/clocktest 收编波的挂载点。
+	nowMs func() int64
+}
+
+// nowUnixMilli 经缝读墙钟毫秒（零值 Snowflake 直构造时 nowMs 可能为 nil，
+// 缺省回落真实时钟）。
+func (s *Snowflake) nowUnixMilli() int64 {
+	if s.nowMs != nil {
+		return s.nowMs()
+	}
+	return time.Now().UnixMilli()
 }
 
 // SnowflakeOption 是 Snowflake 生成器的配置选项（#72），经 InitSnowflakeWith
@@ -101,6 +115,14 @@ func WithClockBackTolerance(d time.Duration) SnowflakeOption {
 // 阻塞会卡住全进程的 ID 生成；再调 SnowflakeID/InitSnowflake 会死锁。
 func WithOnClockBack(fn func(back time.Duration)) SnowflakeOption {
 	return func(s *Snowflake) { s.onClockBack = fn }
+}
+
+// WithNowFunc 注入墙钟毫秒读取函数（测试缝，替代 next() 内硬编码的
+// time.Now().UnixMilli()）：注入受控时刻序列即可确定性驱动时钟回拨的
+// 三条路径（容忍等待/超限进位/退出进位），不再依赖真实时钟回拨或
+// lastTS 超前 tricks。生产路径不要注入——回拨语义的权威时钟就是墙钟。
+func WithNowFunc(fn func() int64) SnowflakeOption {
+	return func(s *Snowflake) { s.nowMs = fn }
 }
 
 // defaultSnowflake 用 atomic.Pointer 而不是 mutex+struct 保护：
@@ -132,6 +154,7 @@ func InitSnowflakeWith(machineID int64, opts ...SnowflakeOption) error {
 		epoch:              snowflakeEpoch,
 		machineID:          machineID,
 		clockBackTolerance: defaultClockBackTolerance,
+		nowMs:              func() int64 { return time.Now().UnixMilli() },
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -228,7 +251,7 @@ func (s *Snowflake) next() int64 {
 	defer s.mu.Unlock()
 
 	for {
-		now := time.Now().UnixMilli()
+		now := s.nowUnixMilli()
 
 		if now < s.lastTS {
 			switch {
