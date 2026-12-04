@@ -245,3 +245,33 @@ func TestParseSymmetricRequiresExpiry(t *testing.T) {
 		t.Fatalf("Subject = %q, want u", claims.Subject)
 	}
 }
+
+// #149 的 HS256 对偶（golang-jwt v5.4.0 零值口径回归）：上游删除了 float64
+// "exp":0 的「无此声明」豁免（v5.3.1 及更早视作缺省），RS256 侧由
+// TestMapTimeZeroValueIsNil 钉住；本入口同样必须走 zeroTimeClaims 适配层——
+// 缺省强制 exp 口径按「无 exp」拒绝，WithAllowNoExpiry 放行且 ExpiresAt 为 nil。
+func TestParseSymmetricExpZeroTreatedAsNoExpiry(t *testing.T) {
+	secret := testHS256Secret(t)
+	tok := gojwt.NewWithClaims(gojwt.SigningMethodHS256, gojwt.MapClaims{
+		"sub": "u",
+		"exp": 0,
+	})
+	tok.Header = map[string]any{"alg": "HS256"}
+	expZero, err := tok.SignedString(secret)
+	if err != nil {
+		t.Fatalf("SignedString() error = %v", err)
+	}
+
+	_, err = ParseSymmetric(expZero, secret)
+	if !errors.Is(err, gojwt.ErrTokenRequiredClaimMissing) {
+		t.Fatalf("ParseSymmetric(exp=0) 缺省口径必须按「无 exp」拒绝, got %v", err)
+	}
+
+	claims, err := ParseSymmetric(expZero, secret, WithAllowNoExpiry())
+	if err != nil {
+		t.Fatalf("ParseSymmetric(exp=0, WithAllowNoExpiry) error = %v, want nil", err)
+	}
+	if claims.ExpiresAt != nil {
+		t.Fatalf("exp=0 ⇒ ExpiresAt 必须为 nil（#149 口径）, got %v", claims.ExpiresAt)
+	}
+}

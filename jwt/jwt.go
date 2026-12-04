@@ -366,7 +366,7 @@ func Parse(token string, pub *rsa.PublicKey, opts ...ParseOption) (*Claims, erro
 	if pub == nil && o.rsaKeyByID == nil {
 		return nil, fmt.Errorf("%w: 缺少公钥", ErrInvalidToken)
 	}
-	tok, err := newParser(o, "RS256").Parse(token, func(t *gojwt.Token) (any, error) {
+	tok, err := newParser(o, "RS256").ParseWithClaims(token, &zeroTimeClaims{}, func(t *gojwt.Token) (any, error) {
 		if o.rsaKeyByID != nil {
 			kid, err := headerKeyID(t.Header)
 			if err != nil {
@@ -415,9 +415,20 @@ func newParser(o *parseOptions, alg string) *gojwt.Parser {
 
 // claimsFromToken 把解析产物收进 Claims：载荷交给 claimsFromMap，header 快照
 // 收进 Claims.Header（#195：kid/alg 等 header 字段解析后可直接读取）。
+//
+// 解析侧统一以 *zeroTimeClaims 送入（见 Parse/ParseSymmetric）——两个 Parse
+// 入口都走零值时间口径适配层；MapClaims 分支保留作兜底（防御第三方直接调用
+// 内部解析链的形态），不参与正常路径。
 func claimsFromToken(tok *gojwt.Token) (*Claims, error) {
-	mc, ok := tok.Claims.(gojwt.MapClaims)
-	if !ok {
+	var mc gojwt.MapClaims
+	switch c := tok.Claims.(type) {
+	case *zeroTimeClaims:
+		mc = gojwt.MapClaims(*c)
+	case zeroTimeClaims:
+		mc = gojwt.MapClaims(c)
+	case gojwt.MapClaims:
+		mc = c
+	default:
 		return nil, fmt.Errorf("%w: 载荷类型异常", ErrInvalidToken)
 	}
 	out, err := claimsFromMap(mc)
@@ -568,4 +579,50 @@ func mapTime(mc gojwt.MapClaims, key string) *gojwt.NumericDate {
 	default:
 		return nil
 	}
+}
+
+// zeroTimeClaims 是 gojwt.MapClaims 的 #149 口径适配层。golang-jwt v5.4.0 起
+// 上游删除了 float64 零值豁免——"exp":0 从「无此声明」翻转为「1970 纪元」，导致
+// 本库「exp=0 与缺 exp 同形」的对外契约（#149；第三方 provider 与历史调用方用
+// 0 占位）在升级后单方面破裂：缺省强制 exp 口径会以「已过期」拒绝，而
+// WithAllowNoExpiry 豁免路径同样被校验器拦截。归一必须发生在 Claims 接口层——
+// exp 校验在 Parser.ParseWithClaims 内部，解析后再摘 ExpiresAt 已晚于校验。
+//
+// 三个时间声明统一 0 ⇒ nil（与 mapTime 的收集口径、上游 v5.3.1 行为三方一致）；
+// aud/iss/sub 原样委托，零值语义只限时间声明。
+type zeroTimeClaims gojwt.MapClaims
+
+func (c zeroTimeClaims) GetExpirationTime() (*gojwt.NumericDate, error) {
+	return normalizeZeroTime(gojwt.MapClaims(c).GetExpirationTime())
+}
+
+func (c zeroTimeClaims) GetIssuedAt() (*gojwt.NumericDate, error) {
+	return normalizeZeroTime(gojwt.MapClaims(c).GetIssuedAt())
+}
+
+func (c zeroTimeClaims) GetNotBefore() (*gojwt.NumericDate, error) {
+	return normalizeZeroTime(gojwt.MapClaims(c).GetNotBefore())
+}
+
+func (c zeroTimeClaims) GetAudience() (gojwt.ClaimStrings, error) {
+	return gojwt.MapClaims(c).GetAudience()
+}
+
+func (c zeroTimeClaims) GetIssuer() (string, error) {
+	return gojwt.MapClaims(c).GetIssuer()
+}
+
+func (c zeroTimeClaims) GetSubject() (string, error) {
+	return gojwt.MapClaims(c).GetSubject()
+}
+
+// normalizeZeroTime 把 Unix 0 的 NumericDate 归一为 nil（#149：0 ≡ 无此声明）。
+func normalizeZeroTime(d *gojwt.NumericDate, err error) (*gojwt.NumericDate, error) {
+	if err != nil {
+		return nil, err
+	}
+	if d != nil && d.Unix() == 0 {
+		return nil, nil
+	}
+	return d, nil
 }
