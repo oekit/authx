@@ -1,3 +1,7 @@
+## [v0.17.1] — 2026-12-04
+
+- fix(jwt): 适配 golang-jwt v5.4.0 零值时间口径（#149）——zeroTimeClaims 适配层在 Claims 接口层把 exp/iat/nbf 的 0 归一为「无此声明」（上游 v5.4.0 删除了 float64 零值豁免，exp=0 从缺省翻转为 1970 纪元，缺省强制 exp 与 WithAllowNoExpiry 两路径都被误杀）；Parse/ParseSymmetric 改 ParseWithClaims 送适配层，aud/iss/sub 原样委托；补 HS256 对偶回归。随车 dependabot 收编（#297→#298）与 go.sum tidy。
+
 ## [v0.17.0] — 2026-12-01
 
 - feat(uidgen): Snowflake 墙钟读取缝 WithNowFunc——#72/#189 回拨路径可确定性测试（2026-12-01 基础族审计条目 6，authx#278）：next() 内 time.Now().UnixMilli() 硬编码换 nowMs 缝（ulid ulidNow 同款模式，pkg/timex/clocktest 基座后续挂载点）；注入受控时刻序列即可确定性驱动容忍等待/超限进位/退出进位三分支，缺省回落真实时钟，生产面零行为变化（additive）；附缝驱动三分支确定性回归（-race）
