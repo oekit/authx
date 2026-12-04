@@ -87,7 +87,7 @@ func ParseSymmetric(token string, secret []byte, opts ...ParseOption) (*Claims, 
 			return nil, fmt.Errorf("%w: %w", ErrInvalidToken, err)
 		}
 	}
-	tok, err := newParser(o, "HS256").Parse(token, func(t *gojwt.Token) (any, error) {
+	tok, err := newParser(o, "HS256").ParseWithClaims(token, &zeroTimeClaims{}, func(t *gojwt.Token) (any, error) {
 		if o.symKeyByID != nil {
 			// #195 多钥轮换：按 header kid 选共享密钥；选中密钥仍走同一强度
 			// 判据（密钥环里的弱密钥不能成为绕过 NewSymmetric 的缺口）。
