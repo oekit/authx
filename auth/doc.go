@@ -29,4 +29,5 @@
 // 存储形态可替换（#196）：NewFlow 的 sessions 参数接受任意 SessionRegistry
 // 实现——单实例用 authz.MemRegistry，多实例用 authz.NewStoreRegistry 装配
 // 下游 SessionStore（Redis 等），登录/轮换/登出/强踢编排零改动。
+// 生命周期: Experimental
 package auth

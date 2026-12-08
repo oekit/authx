@@ -47,4 +47,5 @@
 //
 // 非 hertz 接入方直接面向本包实现接口；闭包注入形态用 AuthorizerFunc /
 // TokenVerifierFunc。
+// 生命周期: Experimental
 package identity

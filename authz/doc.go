@@ -45,4 +45,5 @@
 // Kick 的读快照/代次复核删键临界区（拉黑调用在锁外；锁 TTL 30s，释放失败仅
 // 记日志、TTL 自愈）；内存实现不启动后台 goroutine——过期条目读判即视为不在，
 // Sweep 可手动清扫。
+// 生命周期: Experimental
 package authz

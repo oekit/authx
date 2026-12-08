@@ -16,4 +16,6 @@
 //	id := uidgen.ULID()                       // 26 字符，同毫秒内严格递增
 //	uidgen.ULIDFromTime(t)                   // 指定时间戳（按业务时间回填）
 //	ts, entropy, err := uidgen.ParseULID(id)  // 解回时间戳与 80 bit 熵
+//
+// 生命周期: Experimental
 package uidgen

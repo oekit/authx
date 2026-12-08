@@ -20,6 +20,7 @@
 // 工厂约定：每次调用返回**空且互不冲突**的 store（独立前缀/独立 DB）；套件
 // 自身也会为每个用例生成唯一键前缀，但 store 契约测试（SetNX/TTL）要求键空间
 // 可写且无残留。TTL 用例使用短寿命 + 轮询（最长数秒），适配真实 Redis。
+// 生命周期: Experimental
 package authztest
 
 import (
