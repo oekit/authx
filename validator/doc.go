@@ -14,4 +14,6 @@
 //
 //	// 直接验证结构体
 //	err := validator.Validate(&req)
+//
+// 生命周期: Stable
 package validator

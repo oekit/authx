@@ -22,4 +22,5 @@
 // 改密陈旧吊销（改密后旧 token 失效）的编排钩子在 authx/auth.RevokeUser——
 // 落到 authx/authz 的用户级撤销黑名单；本包的 TokenStaleBefore 是其判定口径
 // 的单点实现（authz.RevokedUser 复用同一份）。
+// 生命周期: Experimental
 package pwd

@@ -1,0 +1,82 @@
+# authx API 生命周期清单
+#
+# 口径单源见 oekit/matrix-tools/docs/api-lifecycle-guide.md
+# （三档分级、breaking 定义、since 复算公式、嵌套模块边界与 symbols remove 纪律）。
+#
+# 双面设计（与 middleware / pkg / logx 等仓的 api-lifecycle.yaml 同源、独立成册）：
+# 本文件既是「声明面」（每个生产包的稳定性分级 + 定级理由，供消费方与 AI 对齐），
+# 也是「可执行面」（由 matrix-tools 的门禁脚本逐条校验，违反即红）。
+#
+#   1. 清单里登记的每个包，其**包注释标记**必须与本清单的 level 一致——
+#      「文档里写了但代码里没改」的漂移在门禁处变红；
+#   2. 清单必须覆盖**全部生产包**（新增包不登记 = 门禁报「未登记」）；
+#   3. Deprecated 条目必须给 replacement（完整符号路径）且该符号必须真实存在。
+#
+# 为什么清单住本仓、门禁住 matrix-tools：判定逻辑放治理仓，本仓只留声明面
+# （清单 + 包注释标记 + docs/api-compat.md），消费方依赖图不受影响。
+#
+# since 口径（口径书第二节单一公式）：since = 当前级别承诺的起点 =
+# 该包最后一次已公告 breaking 之后的下一个已发布版本；若该包自落地以来从未
+# 有过 breaking，则取该包首次落地的已发布版本。本仓无嵌套模块（仅根 go.mod），
+# 版本线为顶层 vX.Y.Z。定级两把尺：实测下游生产消费方计数 + 历史 breaking
+# 与判据成熟度，两个事实均写入 reason（消费方为零的包默认 Experimental）。
+#
+# ★ 本仓特有基线：v0.14.0（2026-11-23）仓与 module 改名 kitx → authx，CHANGELOG
+#   显式公告「破坏性变更」（消费方必须改 import 前缀与 require 并抬到 v0.14.0，
+#   旧路径 github.com/oekit/kitx 冻结在 v0.13.0）。当前 module 路径
+#   github.com/oekit/authx 的版本承诺**只能从改名后起算**——v0.13.0 及更早的
+#   「承诺」是旧路径（kitx）语义，对现 module 不构成承诺。因此 v0.14.0 时已存在
+#   的全部包，since ≥ v0.15.0；此后的逐包 breaking 再各自顺延（根包 v0.15.0
+#   观测面 breaking ⇒ v0.16.0）。
+#
+# 「实测消费方」口径（可复算）：oekit 工作区（/Users/zhangyi/XiaomiMiMoProjects/oekit）
+# 除 authx 自身外的全部 git 仓，逐仓扫 HEAD 源码里 "github.com/oekit/authx"
+# 及其子包的 Go import；伞仓 oekit 的 matrix.go 只有 BOM 元数据字符串，
+# 不是 import，不计入。计数单位是「消费方仓数」+「import 文件数」。
+
+version: 1
+
+packages:
+  # ── Stable（1 个）：有真实下游 + 判据面已定型 ──
+  - pkg: validator
+    level: Stable
+    since: v0.15.0
+    reason: go-playground/validator 接口化门面（struct tag 校验、自定义规则注册、ValidationError Unwrap 为 BizError 400 经 middleware.Fail 自动映射、ValidateVarNamed 带字段名单变量校验），本仓最老的工具原语之一（v0.1.0 时代落地）。按本清单口径实测消费方 1 个仓 1 个生产 import 文件 + 1 个测试文件（oekit/hertz：validatorh/handler.go）。破坏史：v0.6.0 注册面 fail-closed（nil 规则注册期 ErrNilValidationFunc、受限 tag panic 转校验失败、规则 panic 就地隔离）后导出面长期冻结；v0.14.0 BREAKING 仓与 module 改名 kitx→authx（显式公告「破坏性变更」，现 module 路径的承诺只能自此重算）为最后已公告 breaking，v0.15.0（改名残留清理）之后零变更。故稳定承诺自 v0.15.0（最后 breaking v0.14.0 的下一发布版）起算。
+
+  # ── Experimental（9 个）：零外部生产消费方（仓内自用不计）/ 文档伞包 / 新契约包 ──
+  - pkg: auth
+    level: Experimental
+    since: v0.15.0
+    reason: 认证流编排原语（Flow.IssuePair 签发尾段、RotateRefresh 轮换防重放、Logout 双 token 撤销、ParseAccess 资源侧消费、UserRepo 适配、ErrUnauthorized/ErrReplayed/ErrUserNotFound 错误分型单点，#120/#121）。按本清单口径实测 oekit 工作区外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 jwt/authz/uidgen 编排自用不计入消费方）——零外部下游按口径默认 Experimental，升级风险自负。破坏史：v0.11.1 WithClock(nil) 由 panic 改回退默认（拆掉失败模式，不破坏可用调用）；v0.14.0 BREAKING module 改名（见头部基线说明）为现 module 路径下最后已公告 breaking；v0.12.0–v0.17.1 功能面均为 additive 或收敛修复。故 since 记 v0.15.0（最后 breaking v0.14.0 的下一发布版）。
+  - pkg: authz
+    level: Experimental
+    since: v0.15.0
+    reason: 双 token 状态面原语（TokenHash 键空间单点、Revoker 撤销黑名单 token 级/用户级、SessionRegistry 在线会话注册表与强踢、SessionStore 存储适配层 + MemRevoker/MemRegistry 内存实现，#119/#196）。按本清单口径实测外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 auth 编排与 authztest 契约套件自用不计入）。破坏史：v0.13.0 Kick 竞态分支 (false,nil) 改 (false, ErrKickContended)（幽灵态显式化）；v0.14.0 BREAKING module 改名（见头部基线）为最后已公告 breaking；此后 nil-ctx 兜底（v0.12.2 收敛）、Session 增 Username/AccessJTI 与注册表新查询面（v0.12.0 additive）均不构成破坏。故 since 记 v0.15.0。
+  - pkg: authz/authztest
+    level: Experimental
+    since: v0.15.0
+    reason: authz 存储实现的契约套件（宿主自证 SessionStore/Revoker 语义的测试辅助件，#196/#548 契约化，含 NilCtxTreatedAsBackground 场景）。按本清单口径实测外部消费方 0 个仓 0 个 import 文件（authx 仓内 store_contract_test 自用不计入）——按口径书「测试辅助件默认 Experimental」定级，升级风险自负。v0.10.0 首次落地；v0.14.0 BREAKING module 改名（见头部基线）为最后已公告 breaking，故 since 记 v0.15.0。
+  - pkg: hash
+    level: Experimental
+    since: v0.15.0
+    reason: 非密码学哈希助手（Md5Hex/Md5Bytes——缓存键/幂等键/短唯一 code，格式稳定承诺；pkg#10 收编）。按本清单口径实测外部消费方 0 个仓 0 个 import 文件——零外部下游按口径默认 Experimental（格式稳定承诺已在 godoc 声明，但无下游核账，暂不升 Stable）。v0.2.0 首次落地；v0.14.0 BREAKING module 改名（见头部基线）为最后已公告 breaking，故 since 记 v0.15.0。
+  - pkg: identity
+    level: Experimental
+    since: v0.16.0
+    reason: 协议中立身份契约包（Subject/RequestInfo/Authorizer/TokenVerifier 四契约 + AuthorizerFunc/TokenVerifierFunc 闭包形态 + ErrInvalidToken/ErrForbidden 哨兵，stdlib-only 零新增 require，#269/治理审计 §4.1）。按本清单口径实测消费方 1 个仓 2 个生产 import 文件 + 1 个测试文件（oekit/middleware：authx.go、auth.go 适配壳）。判据成熟度低：v0.16.0 新落地（2026-11-30）、发布面仅一个版本波，虽契约面刻意收窄且已有真实下游，仍按「新包默认 Experimental」定级、升级风险自负；是 Stable 晋升候选。自落地无 breaking，since 取首次落地发布版 v0.16.0。
+  - pkg: jwt
+    level: Experimental
+    since: v0.15.0
+    reason: JWT 签发与校验（RS256/HS256 双形态、Manager 双令牌对 IssuePair/ParseTyped/Refresh、WithKeyID/WithKeyIDResolver 多钥轮换、解析侧缺省强制 exp #135 与 WithAllowNoExpiry 豁免、WithNow 时钟缝）。按本清单口径实测外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 auth 编排自用不计入）。破坏史：v0.4.2 BREAKING WithTTL(0) panic + WithNoExpiry（#65）、v0.9.0 BREAKING 解析侧缺省强制 exp（#135）；v0.14.0 BREAKING module 改名（见头部基线）为现 module 路径下最后已公告 breaking；v0.17.1 golang-jwt v5.4.0 零值时间适配属向 #135 已声明契约收敛的修复。故 since 记 v0.15.0。
+  - pkg: pwd
+    level: Experimental
+    since: v0.15.0
+    reason: 密码策略与改密陈旧判定原语（Policy.Check 弱口令拒绝面、HistoryCheck 历史防复用 fail-closed、ApplyExpiryOnLogin、TokenStaleBefore 秒截断，纯 Go 零依赖，#121）。按本清单口径实测外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 authz/revoker 复用 TokenStaleBefore 自用不计入）。v0.8.0 首次落地；v0.14.0 BREAKING module 改名（见头部基线）为最后已公告 breaking，此后零变更，故 since 记 v0.15.0。
+  - pkg: uidgen
+    level: Experimental
+    since: v0.15.0
+    reason: 分布式唯一 ID 与随机串（Snowflake 全局单例 + InitSnowflakeFromEnv、ExtractSnowflakeTime 家族、UUIDv4 委托 pkg/stringx 单源、RandomHex/RandomString 拒绝采样、WithNowFunc 时钟缝）。按本清单口径实测外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 auth/authz/jwt 编排自用不计入）。破坏史：v0.3.5 RandomHex 空长度 panic 化（#50）、v0.5.0 RandomString panic 化 + rune 口径（#88/#89）、v0.9.0 BREAKING 删旧式 Extract 函数族死代码（#132）、v0.13.0 InitSnowflakeFromEnv 缺 MACHINE_ID 由静默回落 0 改 fail-closed（显式公告「行为变更」）、v0.14.0 BREAKING module 改名（见头部基线）为最后已公告 breaking。故 since 记 v0.15.0。
+  - pkg: .
+    level: Experimental
+    since: v0.16.0
+    reason: 根包 authx（原 kitx）：文档伞包——仅 doc.go 承载全仓子包导览与组成承诺，无导出符号面。按本清单口径实测外部消费方 0 个仓 0 个 import 文件（无面可消费）。破坏史：v0.14.0 BREAKING module 改名 kitx→authx；v0.15.0 BREAKING 改名残留清理（根包 package 名 kitx→authx、4 处 logx.Delegating 组件名变更——显式公告「观测面 breaking」，Loki/ES 查询与 dashboard 需同步）为最后已公告 breaking。故稳定承诺自 v0.16.0（v0.15.0 的下一发布版）起算，级别按零消费面默认 Experimental。
