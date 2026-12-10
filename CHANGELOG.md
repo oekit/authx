@@ -1,3 +1,7 @@
+## [v0.17.2] — 2026-12-10
+
+- feat(api-lifecycle): 接入 API 生命周期清单与门禁（--check-compat-doc）（#313）; ci(security): 启用 CodeQL 定时扫描（oekit/oekit#388，首轮 0 告警）
+
 ## [v0.17.1] — 2026-12-04
 
 - fix(jwt): 适配 golang-jwt v5.4.0 零值时间口径（#149）——zeroTimeClaims 适配层在 Claims 接口层把 exp/iat/nbf 的 0 归一为「无此声明」（上游 v5.4.0 删除了 float64 零值豁免，exp=0 从缺省翻转为 1970 纪元，缺省强制 exp 与 WithAllowNoExpiry 两路径都被误杀）；Parse/ParseSymmetric 改 ParseWithClaims 送适配层，aud/iss/sub 原样委托；补 HS256 对偶回归。随车 dependabot 收编（#297→#298）与 go.sum tidy。
