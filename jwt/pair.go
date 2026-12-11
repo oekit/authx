@@ -8,6 +8,7 @@ package jwt
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/oekit/authx/uidgen"
@@ -146,6 +147,20 @@ func requirePositiveTTLs(caller string, ttlAccess, ttlRefresh time.Duration) err
 	return nil
 }
 
+// WithAccessOnly 把给定选项限定为只作用于 access 令牌（refresh 签发完全
+// 忽略）。典型用途：RFC 9068 §2.1 的 WithTypHeader("at+jwt")——typ 形态标记
+// 只属于 access；refresh 不是 RFC 9068 令牌，带 typ 反而是形态谎报。子选项
+// 排在共享选项之后生效（同键 last-wins）；仅在 Manager 成对签发（IssuePair/
+// IssuePairWithJTI）解释，plain Sign 忽略。空参为 no-op。
+func WithAccessOnly(opts ...SignOption) SignOption {
+	return func(o *signOptions) { o.accessOnly = append(o.accessOnly, opts...) }
+}
+
+// WithRefreshOnly 同 WithAccessOnly，方向相反：只作用于 refresh 令牌。
+func WithRefreshOnly(opts ...SignOption) SignOption {
+	return func(o *signOptions) { o.refreshOnly = append(o.refreshOnly, opts...) }
+}
+
 // TokenPair 是一次成对签发的完整结果：两枚令牌串 + 各自 jti（#218）。
 type TokenPair struct {
 	Access     string
@@ -167,11 +182,27 @@ func (m *Manager) IssuePairWithJTI(subject string, ttlAccess, ttlRefresh time.Du
 	if err := requirePositiveTTLs("IssuePairWithJTI", ttlAccess, ttlRefresh); err != nil {
 		return TokenPair{}, err
 	}
-	access, accessJTI, err := m.issueTyped(TokenAccess, subject, ttlAccess, opts)
+	// 分型选项通道（RFC 9068 access-only 面，如 WithTypHeader("at+jwt")）：
+	// 共享选项照旧两枚都收，分型子选项只进对应一侧。探测一次把通道内容抽出
+	// （plain Sign 忽略该字段，仅成对签发解释）；子选项排在共享选项之后
+	// （last-wins 语义对每个 signOptions 值生效）。
+	probe := &signOptions{claims: map[string]any{}}
+	for _, o := range opts {
+		o(probe)
+	}
+	accessOpts := opts
+	if len(probe.accessOnly) > 0 {
+		accessOpts = append(slices.Clone(opts), probe.accessOnly...)
+	}
+	refreshOpts := opts
+	if len(probe.refreshOnly) > 0 {
+		refreshOpts = append(slices.Clone(opts), probe.refreshOnly...)
+	}
+	access, accessJTI, err := m.issueTyped(TokenAccess, subject, ttlAccess, accessOpts)
 	if err != nil {
 		return TokenPair{}, err
 	}
-	refresh, refreshJTI, err := m.issueTyped(TokenRefresh, subject, ttlRefresh, opts)
+	refresh, refreshJTI, err := m.issueTyped(TokenRefresh, subject, ttlRefresh, refreshOpts)
 	if err != nil {
 		return TokenPair{}, err
 	}

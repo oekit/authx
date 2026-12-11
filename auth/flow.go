@@ -84,8 +84,13 @@ type Flow struct {
 	ttlRefresh time.Duration
 	rolesClaim string
 	signOpts   []jwt.SignOption
-	parseOpts  []jwt.ParseOption
-	now        func() time.Time
+	// accessSignOpts/refreshSignOpts 分型选项通道（WithAccessSignOptions/
+	// WithRefreshSignOptions）：只进一侧令牌（经 jwt.WithAccessOnly/
+	// WithRefreshOnly 下沉到 Manager 成对签发），与 signOpts 共享通道叠加。
+	accessSignOpts  []jwt.SignOption
+	refreshSignOpts []jwt.SignOption
+	parseOpts       []jwt.ParseOption
+	now             func() time.Time
 }
 
 // FlowOption 是 NewFlow 的函数选项。
@@ -133,6 +138,25 @@ func WithClock(f func() time.Time) FlowOption {
 func WithSignOptions(opts ...jwt.SignOption) FlowOption {
 	return func(f *Flow) {
 		f.signOpts = append(slices.Clone(f.signOpts), opts...)
+	}
+}
+
+// WithAccessSignOptions 配置仅作用于 access 令牌的签发选项（RFC 9068 §2.1
+// typ:at+jwt header 等 access-only 面——refresh 不是 RFC 9068 令牌，不适用）。
+// 与 WithSignOptions 共享通道叠加：shared 选项先、本通道后（同键 last-wins）；
+// IssuePair 与 RotateRefresh 全签发路径生效。不得含 WithJTI（与 WithSignOptions
+// 同款纪律——显式 jti 会盖掉库层生成值，破坏 jti 唯一性）。空参为 no-op。
+func WithAccessSignOptions(opts ...jwt.SignOption) FlowOption {
+	return func(f *Flow) {
+		f.accessSignOpts = append(slices.Clone(f.accessSignOpts), opts...)
+	}
+}
+
+// WithRefreshSignOptions 同 WithAccessSignOptions，方向相反：只作用于 refresh
+// 令牌。
+func WithRefreshSignOptions(opts ...jwt.SignOption) FlowOption {
+	return func(f *Flow) {
+		f.refreshSignOpts = append(slices.Clone(f.refreshSignOpts), opts...)
 	}
 }
 
@@ -255,6 +279,13 @@ func (f *Flow) RotateRefresh(ctx context.Context, repo UserRepo, refresh string,
 	// 原子认领旧会话（防重放拍板点，见方法契约第 5 条）。
 	kicked, err := f.sessions.Kick(ctx, old.ID)
 	if err != nil {
+		// ErrKickContended（拉黑已落地、登记删除被并发方抢先）= 认领败方：
+		// 会话已被对手方整体下线，本方旧 refresh 按契约归 ErrReplayed（
+		// 「败方/被强踢者 ⇒ ErrReplayed」，本方法契约第 5 条），不作为内部
+		// 错误上抛（#289：竞态窗口真实可达，此前硬上抛违反契约）。
+		if errors.Is(err, authz.ErrKickContended) {
+			return nil, nil, fmt.Errorf("%w: 旧会话已被并发认领（拉黑落地、登记删除败方）", ErrReplayed)
+		}
 		return nil, nil, bizerrors.Wrapf(err, "auth: 旧会话下线失败")
 	}
 	if !kicked {
@@ -403,6 +434,13 @@ func (f *Flow) issueTail(ctx context.Context, u *User, meta SessionMeta) (*Token
 	// #204：Audience 受众集翻译成 jwt 层 aud 声明（OAuth 场景 = client_id）。
 	if len(u.Audience) > 0 {
 		opts = append(opts, jwt.WithAudienceClaims(u.Audience...))
+	}
+	// 分型选项通道下沉（空通道零开销 no-op）。
+	if len(f.accessSignOpts) > 0 {
+		opts = append(opts, jwt.WithAccessOnly(f.accessSignOpts...))
+	}
+	if len(f.refreshSignOpts) > 0 {
+		opts = append(opts, jwt.WithRefreshOnly(f.refreshSignOpts...))
 	}
 	kp, err := f.jwt.IssuePairWithJTI(u.ID, f.ttlAccess, f.ttlRefresh, opts...)
 	if err != nil {

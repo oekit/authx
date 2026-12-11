@@ -1,3 +1,12 @@
+## [v0.18.0] — 2026-12-11
+
+- feat(jwt): WithTypHeader——JWT header typ 写入口（RFC 7519 §5.1 type 头 / RFC 9068 §2.1 at+jwt 形态标记）；缺省仍是不带 typ 的窄契约（#195），显式即追加，header 不进 claims、与 token_type 分型声明（#97）互不顶替
+- feat(jwt): Manager 成对签发分型选项通道 WithAccessOnly/WithRefreshOnly——子选项只进一侧令牌（access-only 典型面=RFC 9068 typ；refresh 带 at+jwt 反而是形态谎报）；共享选项照旧两枚同收，同键 last-wins，plain Sign 忽略通道
+- feat(auth): Flow 新增 WithAccessSignOptions/WithRefreshSignOptions——分型选项通道直达 issueTail，IssuePair 与 RotateRefresh 全签发路径生效（RFC 9068 AS 侧一次装配）；不得含 WithJTI（与 WithSignOptions 同款纪律）
+- fix(auth): RotateRefresh 认领败方的 ErrKickContended（拉黑已落地、登记删除被并发方抢先）映射为 ErrReplayed——本方法契约第 5 条「败方/被强踢者 ⇒ ErrReplayed」此前在竞态窗口被硬上抛违反（#289）；竞态钉测试 10x 稳定
+
+关联问题单：authx#289。
+
 ## [v0.17.2] — 2026-12-10
 
 - feat(api-lifecycle): 接入 API 生命周期清单与门禁（--check-compat-doc）（#313）; ci(security): 启用 CodeQL 定时扫描（oekit/oekit#388，首轮 0 告警）
@@ -5,7 +14,6 @@
 ## [v0.17.1] — 2026-12-04
 
 - fix(jwt): 适配 golang-jwt v5.4.0 零值时间口径（#149）——zeroTimeClaims 适配层在 Claims 接口层把 exp/iat/nbf 的 0 归一为「无此声明」（上游 v5.4.0 删除了 float64 零值豁免，exp=0 从缺省翻转为 1970 纪元，缺省强制 exp 与 WithAllowNoExpiry 两路径都被误杀）；Parse/ParseSymmetric 改 ParseWithClaims 送适配层，aud/iss/sub 原样委托；补 HS256 对偶回归。随车 dependabot 收编（#297→#298）与 go.sum tidy。
-
 ## [v0.17.0] — 2026-12-01
 
 - feat(uidgen): Snowflake 墙钟读取缝 WithNowFunc——#72/#189 回拨路径可确定性测试（2026-12-01 基础族审计条目 6，authx#278）：next() 内 time.Now().UnixMilli() 硬编码换 nowMs 缝（ulid ulidNow 同款模式，pkg/timex/clocktest 基座后续挂载点）；注入受控时刻序列即可确定性驱动容忍等待/超限进位/退出进位三分支，缺省回落真实时钟，生产面零行为变化（additive）；附缝驱动三分支确定性回归（-race）
