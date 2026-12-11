@@ -295,6 +295,12 @@ func (r *StoreRegistry) ListAll(ctx context.Context) ([]Session, error) {
 // keep 为 nil 表示不过滤；过期/已下线/索引错挂的成员不出现（快照语义）。
 func (r *StoreRegistry) sessionsFromIDs(ctx context.Context, ids []string, keep func(Session) bool) ([]Session, error) {
 	out := make([]Session, 0, len(ids))
+	// 批量路径（#291）：store 实现可选 MGetter 能力时，N 个会话快照以 1 次
+	// 批量读收口——此前逐条 Get 是 N+1 往返（ListByUser/ListAll 每管理页
+	// 一次，N=全平台在线会话数）。不支持时回退逐条（零行为差异）。
+	if mg, canBatch := r.store.(MGetter); canBatch && len(ids) > 1 {
+		return r.sessionsFromIDsBatch(ctx, mg, ids, keep)
+	}
 	for _, id := range ids {
 		stored, live, err := r.getSession(ctx, id)
 		if err != nil {
@@ -309,6 +315,49 @@ func (r *StoreRegistry) sessionsFromIDs(ctx context.Context, ids []string, keep 
 		out = append(out, stored.Session)
 	}
 	// 稳定排序（LoginAt → ID）：管理端枚举顺序确定，不随集合遍历序漂。
+	slices.SortFunc(out, func(a, b Session) int {
+		if c := a.LoginAt.Compare(b.LoginAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out, nil
+}
+
+// MGetter 是 SessionStore 的可选批量读能力（性能扩展面，#291）：实现方支持时
+// StoreRegistry 的列表路径（ListByUser/ListAll）以一次批量读收口 N 个会话快照
+// （此前逐条 Get，N+1 往返）。未实现时回退逐条 Get，零行为差异。
+// values/ok 与 keys 一一对应；缺失/已过期位置 ok=false（与 Get 的
+// ("", false, nil) 契约对齐）；存储故障 ⇒ 整体 error。
+type MGetter interface {
+	MGet(ctx context.Context, keys []string) (values []string, ok []bool, err error)
+}
+
+// sessionsFromIDsBatch 批量读形态的快照枚举（MGetter 路径单源）。
+func (r *StoreRegistry) sessionsFromIDsBatch(ctx context.Context, mg MGetter, ids []string, keep func(Session) bool) ([]Session, error) {
+	out := make([]Session, 0, len(ids))
+	keys := make([]string, len(ids))
+	for i, id := range ids {
+		keys[i] = r.idKey(id)
+	}
+	raws, oks, err := mg.MGet(ctx, keys)
+	if err != nil {
+		return nil, bizerrors.Wrapf(err, "authz: 批量读取会话快照失败")
+	}
+	for i, id := range ids {
+		if !oks[i] {
+			continue // 过期/已下线/索引错挂：快照语义不出现
+		}
+		var stored storedSession
+		if err := json.Unmarshal([]byte(raws[i]), &stored); err != nil {
+			return nil, bizerrors.Wrapf(err, "authz: 会话 %q 数据损坏", id)
+		}
+		if keep != nil && !keep(stored.Session) {
+			continue
+		}
+		out = append(out, stored.Session)
+	}
+	// 稳定排序与逐条路径同一口径（LoginAt → ID）。
 	slices.SortFunc(out, func(a, b Session) int {
 		if c := a.LoginAt.Compare(b.LoginAt); c != 0 {
 			return c
