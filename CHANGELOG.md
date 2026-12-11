@@ -1,3 +1,10 @@
+## [v0.19.0] — 2026-12-11
+
+- perf(authz): SessionStore 新增可选批量读能力面 MGetter——StoreRegistry 列表路径（ListByUser/ListAll）在 store 实现支持时以 1 次批量读收口 N 个会话快照（此前逐条 Get 是 N+1 往返，管理页随在线会话数线性劣化，#291）；未实现时回退逐条 Get，零行为差异。配套 zeus go-common/session redisStore 的 pipeline MGET 实现（同 train）
+- test(authz): TestListByUserBatchMGet 计数回归钉住批量面（mgets=1/gets=0）与回退面行为一致 + 稳定序不漂
+
+关联问题单：authx#291。
+
 ## [v0.18.0] — 2026-12-11
 
 - feat(jwt): WithTypHeader——JWT header typ 写入口（RFC 7519 §5.1 type 头 / RFC 9068 §2.1 at+jwt 形态标记）；缺省仍是不带 typ 的窄契约（#195），显式即追加，header 不进 claims、与 token_type 分型声明（#97）互不顶替
