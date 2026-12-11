@@ -12,9 +12,10 @@
 //
 // 硬契约（与既有消费方互通，不可改）：
 //   - RS256 形态 alg 恰为 RS256；HS256 形态 alg 恰为 HS256
-//   - JWT header 缺省只含 {"alg":"<alg>"}，不带 typ；WithKeyID 显式追加 kid
-//     （header 收窄为 alg(+kid)）。OIDC id_token 场景必须设置 kid：JWKS 端点
-//     可能发布多把密钥，客户端只能靠 header 的 kid 选钥验签
+//   - JWT header 缺省只含 {"alg":"<alg>"}，不带 typ；WithKeyID 显式追加 kid，
+//     WithTypHeader 显式追加 typ（RFC 9068 at+jwt 等）。OIDC id_token 场景
+//     必须设置 kid：JWKS 端点可能发布多把密钥，客户端只能靠 header 的 kid
+//     选钥验签
 //   - 业务自定义声明平铺进 payload，解析时收集进 Claims.Extra
 //
 // 多钥轮换解析：Claims.Header 始终是解析令牌的 header 快照（含 kid）；需要
@@ -60,17 +61,20 @@ func (c *Claims) KeyID() string {
 
 // signOptions 是签发选项的内部表示。
 type signOptions struct {
-	issuer    string
-	subject   string
-	jti       string
-	keyID     string
-	audience  []string
-	ttl       time.Duration
-	noExpiry  bool
-	notBefore *time.Time
-	claims    map[string]any
-	nowFn     func() time.Time
-	tokenType string
+	issuer      string
+	subject     string
+	jti         string
+	keyID       string
+	audience    []string
+	ttl         time.Duration
+	noExpiry    bool
+	notBefore   *time.Time
+	claims      map[string]any
+	nowFn       func() time.Time
+	tokenType   string
+	typHeader   string
+	accessOnly  []SignOption
+	refreshOnly []SignOption
 }
 
 // SignOption 是 Sign 的函数选项。
@@ -116,6 +120,14 @@ func WithJTI(jti string) SignOption { return func(o *signOptions) { o.jti = jti 
 // JWKS 选择验签公钥。空串表示不写 kid（显式回退默认值，header 维持只含
 // alg）；RS256 与 HS256（SymmetricSigner.Sign）共用同一 SignOption 面。
 func WithKeyID(kid string) SignOption { return func(o *signOptions) { o.keyID = kid } }
+
+// WithTypHeader 写 JWT header 的 typ（RFC 7519 §5.1 type 头）。空串 = 不写
+// （显式回退缺省窄契约：header 仅 alg(+kid)，#195）。典型用途是 RFC 9068
+// §2.1 的 at+jwt access-token 形态标记——与 token_type 分型声明（#97）互补：
+// typ 是 header 面的令牌形态标记，token_type 是 claims 面的分型注入面防护，
+// header 不进 claims，两者互不顶替。供 plain Sign 与 Manager pair（经
+// WithAccessOnly 限定 access 侧）使用。重复调用 last-wins。
+func WithTypHeader(typ string) SignOption { return func(o *signOptions) { o.typHeader = typ } }
 
 // WithTTL 设置 exp = iat + ttl。d 为 0 直接 panic（#65）：显式 0 与「未设置」
 // 不可区分，而最可能的成因是「配置缺失的零值透传」——静默接受等于放行一批
@@ -257,6 +269,9 @@ func signParts(alg string, opts []SignOption) (map[string]any, map[string]any, e
 	header := map[string]any{"alg": alg}
 	if o.keyID != "" {
 		header["kid"] = o.keyID
+	}
+	if o.typHeader != "" {
+		header["typ"] = o.typHeader
 	}
 	return payload, header, nil
 }

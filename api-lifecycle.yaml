@@ -47,7 +47,7 @@ packages:
   - pkg: auth
     level: Experimental
     since: v0.15.0
-    reason: 认证流编排原语（Flow.IssuePair 签发尾段、RotateRefresh 轮换防重放、Logout 双 token 撤销、ParseAccess 资源侧消费、UserRepo 适配、ErrUnauthorized/ErrReplayed/ErrUserNotFound 错误分型单点，#120/#121）。按本清单口径实测 oekit 工作区外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 jwt/authz/uidgen 编排自用不计入消费方）——零外部下游按口径默认 Experimental，升级风险自负。破坏史：v0.11.1 WithClock(nil) 由 panic 改回退默认（拆掉失败模式，不破坏可用调用）；v0.14.0 BREAKING module 改名（见头部基线说明）为现 module 路径下最后已公告 breaking；v0.12.0–v0.17.1 功能面均为 additive 或收敛修复。故 since 记 v0.15.0（最后 breaking v0.14.0 的下一发布版）。
+    reason: 认证流编排原语（Flow.IssuePair 签发尾段、RotateRefresh 轮换防重放、Logout 双 token 撤销、ParseAccess 资源侧消费、UserRepo 适配、ErrUnauthorized/ErrReplayed/ErrUserNotFound 错误分型单点，#120/#121）。按本清单口径实测 oekit 工作区外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 jwt/authz/uidgen 编排自用不计入消费方）——零外部下游按口径默认 Experimental，升级风险自负。破坏史：v0.11.1 WithClock(nil) 由 panic 改回退默认（拆掉失败模式，不破坏可用调用）；v0.14.0 BREAKING module 改名（见头部基线说明）为现 module 路径下最后已公告 breaking；v0.12.0–v0.17.1 功能面均为 additive 或收敛修复。故 since 记 v0.15.0（最后 breaking v0.14.0 的下一发布版）；v0.18.0 WithAccessSignOptions/WithRefreshSignOptions（分型选项通道，additive）+ ErrKickContended 认领败方归 ErrReplayed（#289，本包 RotateRefresh 契约第 5 条补口）。
   - pkg: authz
     level: Experimental
     since: v0.15.0
@@ -67,7 +67,7 @@ packages:
   - pkg: jwt
     level: Experimental
     since: v0.15.0
-    reason: JWT 签发与校验（RS256/HS256 双形态、Manager 双令牌对 IssuePair/ParseTyped/Refresh、WithKeyID/WithKeyIDResolver 多钥轮换、解析侧缺省强制 exp #135 与 WithAllowNoExpiry 豁免、WithNow 时钟缝）。按本清单口径实测外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 auth 编排自用不计入）。破坏史：v0.4.2 BREAKING WithTTL(0) panic + WithNoExpiry（#65）、v0.9.0 BREAKING 解析侧缺省强制 exp（#135）；v0.14.0 BREAKING module 改名（见头部基线）为现 module 路径下最后已公告 breaking；v0.17.1 golang-jwt v5.4.0 零值时间适配属向 #135 已声明契约收敛的修复。故 since 记 v0.15.0。
+    reason: JWT 签发与校验（RS256/HS256 双形态、Manager 双令牌对 IssuePair/ParseTyped/Refresh、WithKeyID/WithKeyIDResolver 多钥轮换、解析侧缺省强制 exp #135 与 WithAllowNoExpiry 豁免、WithNow 时钟缝）。按本清单口径实测外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 auth 编排自用不计入）。破坏史：v0.4.2 BREAKING WithTTL(0) panic + WithNoExpiry（#65）、v0.9.0 BREAKING 解析侧缺省强制 exp（#135）；v0.14.0 BREAKING module 改名（见头部基线）为现 module 路径下最后已公告 breaking；v0.17.1 golang-jwt v5.4.0 零值时间适配属向 #135 已声明契约收敛的修复；v0.18.0 WithTypHeader + WithAccessOnly/WithRefreshOnly（RFC 9068 AS 面，additive，header 缺省窄契约 #195 不变）。故 since 记 v0.15.0。
   - pkg: pwd
     level: Experimental
     since: v0.15.0
