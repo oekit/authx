@@ -1,3 +1,11 @@
+## [Unreleased]
+
+- fix(jwt): Manager.Refresh 轮换继承旧 refresh 的 header typ（#330）——typ 与 kid 同为 header 面继承口径，此前 base 只继承 iss/kid/aud/Extra，共享通道签发（WithTypHeader("at+jwt") 落在旧 refresh 上）经一次轮换即把 RFC 9068 §2.1 形态标记静默丢掉；现从 old.Header["typ"] 走 WithTypHeader 同一写入口继承（typ 是 header 面非 claim），旧 refresh 无 typ 时零参与不注入（无 typ 形态 header 不多键）。直连 Manager 与共享通道两形态钉测试 + kid/iss/aud/Extra 继承回归；Flow 路径（issueTail 单源重注入 accessSignOpts）本就不受影响，回归照跑
+- fix(auth): RotateRefresh 认领败方的 ErrKickContended 归并改双 %w 透传（#331）——此前只包 ErrReplayed，轮换路径上 errors.Is(err, authz.ErrKickContended) 恒 false，「可重试临时态」（session.go 契约）分流能力消失；现两判据同时成立、401 面 ErrUnauthorized 判定不变，补 contendedRegistry 确定性钉测试（注入 (false, ErrKickContended)，替代 -count=200 的 ~5% 概率覆盖）
+- fix(authz): sessionsFromIDsBatch 入口加 MGetter 长度校验（#331）——实现方 MGET 少回元素即让裸索引 oks[i]/raws[i] index out of range panic，现以点名实现方违约的 error 上抛（不 panic），补长度不齐反向测试 + 批量面正常回归
+
+关联问题单：authx#330、authx#331。
+
 ## [v0.19.0] — 2026-12-11
 
 - perf(authz): SessionStore 新增可选批量读能力面 MGetter——StoreRegistry 列表路径（ListByUser/ListAll）在 store 实现支持时以 1 次批量读收口 N 个会话快照（此前逐条 Get 是 N+1 往返，管理页随在线会话数线性劣化，#291）；未实现时回退逐条 Get，零行为差异。配套 zeus go-common/session redisStore 的 pipeline MGET 实现（同 train）

@@ -228,7 +228,10 @@ func (f *Flow) IssuePair(ctx context.Context, u *User, meta SessionMeta) (*Token
 // 重登也不留旧令牌复活窗口）。
 //
 // 错误链：401 类（ErrUnauthorized/ErrReplayed/jwt.ErrInvalidToken 三向
-// errors.Is）；500 类原样上抛不带 ErrUnauthorized。
+// errors.Is）；500 类原样上抛不带 ErrUnauthorized。Kick 认领败方
+// （authz.ErrKickContended）归 ErrReplayed 时双 %w 同时透传（#331）——
+// errors.Is 对 ErrReplayed（401/重放面）与 authz.ErrKickContended
+// （可重试临时态分流，session.go 契约）两判据同时成立。
 func (f *Flow) RotateRefresh(ctx context.Context, repo UserRepo, refresh string, meta SessionMeta) (*TokenPair, *User, error) {
 	if repo == nil {
 		return nil, nil, bizerrors.New("auth: RotateRefresh 需要非 nil UserRepo")
@@ -282,9 +285,12 @@ func (f *Flow) RotateRefresh(ctx context.Context, repo UserRepo, refresh string,
 		// ErrKickContended（拉黑已落地、登记删除被并发方抢先）= 认领败方：
 		// 会话已被对手方整体下线，本方旧 refresh 按契约归 ErrReplayed（
 		// 「败方/被强踢者 ⇒ ErrReplayed」，本方法契约第 5 条），不作为内部
-		// 错误上抛（#289：竞态窗口真实可达，此前硬上抛违反契约）。
+		// 错误上抛（#289：竞态窗口真实可达，此前硬上抛违反契约）。双 %w 同时
+		// 透传两判据（#331）：ErrReplayed 保住 401/重放面，authz.ErrKickContended
+		// 保住「可重试临时态」（session.go 契约原文）的分流能力——此前只包
+		// ErrReplayed，轮换路径上 errors.Is(err, ErrKickContended) 恒 false。
 		if errors.Is(err, authz.ErrKickContended) {
-			return nil, nil, fmt.Errorf("%w: 旧会话已被并发认领（拉黑落地、登记删除败方）", ErrReplayed)
+			return nil, nil, fmt.Errorf("%w: 旧会话已被并发认领（拉黑落地、登记删除败方）: %w", ErrReplayed, err)
 		}
 		return nil, nil, bizerrors.Wrapf(err, "auth: 旧会话下线失败")
 	}
