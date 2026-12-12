@@ -240,9 +240,10 @@ func (m *Manager) ParseTyped(kind TokenKind, token string, opts ...ParseOption) 
 
 // Refresh 用合法 refresh 令牌轮换出新令牌对（refresh token rotation）：分型
 // 校验旧令牌（token_type=refresh，ParseOption 经 opts 透传）→ 以旧令牌的
-// 身份与会话上下文（sub/iss/aud/业务声明 Extra）签发新对（分型重新盖章、jti
-// 重新生成、exp/iat 重新计算）→ 成功后以旧 refresh 的 Claims 调用 onRotate
-// 轮换钩子（可为 nil；同步调用，旧令牌的 Claims.ID 即待吊销的 jti）。
+// 身份与会话上下文（sub/iss/aud/业务声明 Extra，header 面 kid 与 typ 同构
+// 继承，#195/#330）签发新对（分型重新盖章、jti 重新生成、exp/iat 重新计算）
+// → 成功后以旧 refresh 的 Claims 调用 onRotate 轮换钩子（可为 nil；同步调用，
+// 旧令牌的 Claims.ID 即待吊销的 jti）。
 //
 // 钩子只负责「旧令牌失效化」的落地（撤销黑名单/存储仍在平台层），库层保证
 // 时序：新对签发成功之后才触发。轮换语义本身是无状态的——旧 refresh 的作废
@@ -257,13 +258,13 @@ func (m *Manager) Refresh(refreshToken string, ttlAccess, ttlRefresh time.Durati
 	if err != nil {
 		return "", "", err
 	}
-	// 继承会话上下文：iss/sub/aud/kid/业务声明。token_type 分型由 issueTyped
+	// 继承会话上下文：iss/sub/aud/kid/typ/业务声明。token_type 分型由 issueTyped
 	// 重新盖章，不随 Extra 继承。jti 一律重新生成——轮换不得复用旧 jti（钩子正是
 	// 按旧 jti 吊销，复用等于吊销新令牌）。aud 随身份走（#117）：多受众部署的
 	// WithAudience（#66）fail-closed 校验会把丢 aud 的新令牌全部拒掉，轮换即
 	// 断流。nbf 不随轮换继承——exp/iat 既已按轮换时刻重新计算，生效窗口整体
 	// 重开，新令牌自签发时刻起生效。
-	base := make([]SignOption, 0, len(old.Extra)+4)
+	base := make([]SignOption, 0, len(old.Extra)+5)
 	if old.Issuer != "" {
 		base = append(base, WithIssuer(old.Issuer))
 	}
@@ -272,6 +273,15 @@ func (m *Manager) Refresh(refreshToken string, ttlAccess, ttlRefresh time.Durati
 	// 时零参与（WithKeyID("") 同效），不会给无 kid 形态引入字节变化。
 	if kid := old.KeyID(); kid != "" {
 		base = append(base, WithKeyID(kid))
+	}
+	// header typ 随旧 refresh 走（#330）：typ 与 kid 同为 header 面的形态/选钥
+	// 依据，继承口径必须同构——否则共享通道签发（WithTypHeader("at+jwt") 落在
+	// 旧 refresh 上）经一次轮换就把 RFC 9068 §2.1 的 at+jwt 形态标记静默丢掉。
+	// typ 是 header 而非 claim（WithTypHeader 写 header，#195 窄契约），走同一
+	// 写入口；旧 refresh 无 typ 时不注入（零参与），无 typ 形态的 header 不因
+	// 轮换多出键。
+	if typ, _ := old.Header["typ"].(string); typ != "" {
+		base = append(base, WithTypHeader(typ))
 	}
 	// aud 继承前过滤空串（#148）：old.Audience 是运行期从令牌解出的内容，不是
 	// 调用方配置——WithAudienceClaims 是构造期 fail-fast（空受众 panic，#117），
