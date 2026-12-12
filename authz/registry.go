@@ -328,7 +328,8 @@ func (r *StoreRegistry) sessionsFromIDs(ctx context.Context, ids []string, keep 
 // StoreRegistry 的列表路径（ListByUser/ListAll）以一次批量读收口 N 个会话快照
 // （此前逐条 Get，N+1 往返）。未实现时回退逐条 Get，零行为差异。
 // values/ok 与 keys 一一对应；缺失/已过期位置 ok=false（与 Get 的
-// ("", false, nil) 契约对齐）；存储故障 ⇒ 整体 error。
+// ("", false, nil) 契约对齐）；存储故障 ⇒ 整体 error。实现方少回元素属违约：
+// 批量路径以点名违约的 error 上抛（#331），不裸索引 panic。
 type MGetter interface {
 	MGet(ctx context.Context, keys []string) (values []string, ok []bool, err error)
 }
@@ -343,6 +344,13 @@ func (r *StoreRegistry) sessionsFromIDsBatch(ctx context.Context, mg MGetter, id
 	raws, oks, err := mg.MGet(ctx, keys)
 	if err != nil {
 		return nil, bizerrors.Wrapf(err, "authz: 批量读取会话快照失败")
+	}
+	// 长度校验（#331）：MGetter 契约要求 values/ok 与 keys 一一对应，但实现方
+	// （同仓包装器 / 外部 redisStore）MGET 少回一个元素即会让下面的裸索引
+	// oks[i]/raws[i] panic（index out of range）。违约方是 store 实现，此处
+	// 以点名违约的 error 上抛（逐条回退路径无此面），不 panic。
+	if len(raws) != len(keys) || len(oks) != len(keys) {
+		return nil, bizerrors.Newf("authz: MGetter 违约——MGet 返回长度与 keys 不一一对应（keys=%d raws=%d oks=%d），契约要求 values/ok 与 keys 等长一一对应", len(keys), len(raws), len(oks))
 	}
 	for i, id := range ids {
 		if !oks[i] {

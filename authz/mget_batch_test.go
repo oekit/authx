@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,6 +32,72 @@ func (c *countingStore) MGet(ctx context.Context, keys []string) ([]string, []bo
 		values[i], ok[i] = v, has
 	}
 	return values, ok, nil
+}
+
+// shortMGetStore 违约替身（#331 复现形态）：MGet 少回元素——raws / oks 与
+// keys 不再一一对应（实现方 MGET 少回一个元素即触发 sessionsFromIDsBatch
+// 裸索引 oks[i]/raws[i] 的 index out of range panic 的原形态）。
+type shortMGetStore struct {
+	SessionStore
+	rawsShortBy int // raws 少回的元素个数
+	oksShortBy  int // oks 少回的元素个数
+}
+
+func (s *shortMGetStore) MGet(ctx context.Context, keys []string) ([]string, []bool, error) {
+	values := make([]string, len(keys))
+	oks := make([]bool, len(keys))
+	for i, k := range keys {
+		v, has, err := s.Get(ctx, k)
+		if err != nil {
+			return nil, nil, err
+		}
+		values[i], oks[i] = v, has
+	}
+	return values[:len(values)-s.rawsShortBy], oks[:len(oks)-s.oksShortBy], nil
+}
+
+// TestListByUserBatchMGetLengthMismatch #331 反向：MGetter 长度违约（少回
+// 元素）必须返回点名实现方违约的 error 而非 panic——契约写明 values/ok 与
+// keys 一一对应，违约方是 store 实现，批量路径不得裸索引炸掉调用方。
+func TestListByUserBatchMGetLengthMismatch(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name        string
+		rawsShortBy int
+		oksShortBy  int
+	}{
+		{name: "raws少回一个", rawsShortBy: 1},
+		{name: "oks少回一个", oksShortBy: 1},
+		{name: "两者都少回", rawsShortBy: 1, oksShortBy: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &shortMGetStore{SessionStore: NewMemSessionStore(), rawsShortBy: tc.rawsShortBy, oksShortBy: tc.oksShortBy}
+			reg, err := NewStoreRegistry(NewMemRevoker(), store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 3; i++ { // >1 才走批量路径
+				if err := reg.Register(ctx, Session{
+					ID: string(rune('a'+i)) + "-short", UserID: "u1",
+					RefreshHash: "rh-" + string(rune('a'+i)), LoginAt: time.Unix(1_700_000_000+int64(i), 0),
+				}, time.Hour); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := reg.ListByUser(ctx, "u1")
+			if err == nil {
+				t.Fatalf("长度违约必须返回 error（got %d sessions）", len(got))
+			}
+			if got != nil {
+				t.Fatalf("违约时不应返回会话: %v", got)
+			}
+			// 点名实现方违约（非存储故障、非静默截断）。
+			if !strings.Contains(err.Error(), "违约") || !strings.Contains(err.Error(), "一一对应") {
+				t.Fatalf("错误应点名 MGetter 长度违约: %v", err)
+			}
+		})
+	}
 }
 
 // TestListByUserBatchMGet MGetter 能力面：ListByUser 以 1 次批量读收口 N 个

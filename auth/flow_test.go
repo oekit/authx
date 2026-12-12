@@ -471,6 +471,51 @@ func TestRotateRefreshKickFailure(t *testing.T) {
 	}
 }
 
+// contendedRegistry 违约替身：Kick 返回 (false, ErrKickContended)（拉黑已
+// 落地、登记删除被并发方抢先的认领败方），确定性注入 #331 的竞态分支。
+type contendedRegistry struct {
+	authz.SessionRegistry
+}
+
+func (r contendedRegistry) Kick(_ context.Context, _ string) (bool, error) {
+	return false, authz.ErrKickContended
+}
+
+// TestRotateRefreshKickContendedReplayed #331：contended 归并后双判据同时
+// 成立——errors.Is(err, ErrReplayed)（败方 ⇒ 重放，401 面）与
+// errors.Is(err, authz.ErrKickContended)（可重试临时态分流）都为 true；
+// 401 面 ErrUnauthorized 判定不变（ErrReplayed 链上带 ErrUnauthorized）。
+// 此前只包 ErrReplayed，轮换路径上第二判据恒 false（#289 判定面收窄）。
+func TestRotateRefreshKickContendedReplayed(t *testing.T) {
+	ctx := context.Background()
+	f, _, reg, _ := newTestFlow(t)
+	f.sessions = contendedRegistry{reg}
+	repo := &fakeRepo{user: &User{ID: "u1"}}
+
+	pair, _ := f.IssuePair(ctx, &User{ID: "u1"}, SessionMeta{})
+	_, _, err := f.RotateRefresh(ctx, repo, pair.Refresh, SessionMeta{})
+	if err == nil {
+		t.Fatal("contended 认领必须拒绝轮换")
+	}
+	if !errors.Is(err, ErrReplayed) {
+		t.Fatalf("contended 必须归 ErrReplayed（契约第 5 条），got %v", err)
+	}
+	if !errors.Is(err, authz.ErrKickContended) {
+		t.Fatalf("contended 必须透传 authz.ErrKickContended（#331 可重试临时态分流），got %v", err)
+	}
+	if !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("401 面判定不变（ErrReplayed 链上带 ErrUnauthorized），got %v", err)
+	}
+	// 文案可读：重放语义 + 并发认领缘由都在外层文本。
+	if !strings.Contains(err.Error(), "并发认领") {
+		t.Fatalf("错误文案应含并发认领缘由: %v", err)
+	}
+	// 旧会话保留（败方不删登记，可重试语义由 authz 契约承载）。
+	if _, err := reg.GetByRefreshHash(ctx, pair.Session.RefreshHash); err != nil {
+		t.Fatalf("contended 败方旧会话应仍可读: %v", err)
+	}
+}
+
 // 令牌分型防混淆：access 令牌不得走 refresh 轮换。
 func TestRotateRefreshRejectsAccessToken(t *testing.T) {
 	ctx := context.Background()
