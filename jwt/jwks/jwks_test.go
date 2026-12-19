@@ -513,3 +513,33 @@ func TestEmptyJWKSKeepsOldCache(t *testing.T) {
 		t.Fatalf("空/非法 JWKS + 无缓存必须 fail-closed, got %v", err)
 	}
 }
+
+// #343 解析口径补钉：重复 kid 后者覆盖前者（godoc 明示的 map 覆盖语义）；
+// 空 kid 的 RSA 条目按不可选钥跳过（不能被任何令牌命中）。
+func TestDuplicateKidLastWinsAndEmptyKidSkipped(t *testing.T) {
+	initTestKeys(t)
+	srv := newJWKSServer(t)
+	// 同一 kid "dup" 发布两次：先 testKP2 后 testKP1 ⇒ 生效的是 testKP1
+	// （后者覆盖）；另带一个空 kid 的 RSA 条目与一个 EC 条目（跳过面）。
+	srv.Serve(
+		rsaJWK("dup", testKP2.Public, false),
+		map[string]any{"kty": "RSA", "kid": "", "n": "AQAB", "e": "AQAB"}, // 空 kid ⇒ 跳过
+		map[string]any{"kty": "EC", "kid": "ec1", "crv": "P-256", "x": "x", "y": "y"}, // 非 RSA ⇒ 跳过
+		rsaJWK("dup", testKP1.Public, false),
+	)
+	v, err := NewJWKSVerifier(srv.URL)
+	if err != nil {
+		t.Fatalf("NewJWKSVerifier() error = %v", err)
+	}
+
+	// 后者生效：testKP1 签的 "dup" 令牌通过。
+	tok1 := signToken(t, testKP1, "dup", jwt.WithTTL(time.Hour))
+	if _, err := jwt.Parse(tok1, nil, jwt.WithKeyIDResolver(v.ResolveKey)); err != nil {
+		t.Fatalf("重复 kid 应后者覆盖（testKP1 生效）, error = %v", err)
+	}
+	// 前者失效：testKP2 签的同 kid 令牌验签必败（签名不符）。
+	tok2 := signToken(t, testKP2, "dup", jwt.WithTTL(time.Hour))
+	if _, err := jwt.Parse(tok2, nil, jwt.WithKeyIDResolver(v.ResolveKey)); err == nil {
+		t.Fatal("重复 kid 前者不应生效（testKP2 签名必须验签失败）")
+	}
+}
