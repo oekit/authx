@@ -1,3 +1,9 @@
+## [v0.20.0] — 2026-12-19
+
+- feat(jwt): JWKS 拉取/缓存/轮换验签助手（#343）——新增 jwt/jwks 子包（Experimental）：NewJWKSVerifier 从 IdP jwks_uri 拉取解析 RSA JWK，缓存 TTL 刷新 + 未知 kid 限流刷新，ResolveKey 兼容 jwt.WithKeyIDResolver；拉取失败无缓存 fail-closed、有旧缓存 stale-if-error，ErrUnknownKeyID/ErrFetchFailed 哨兵可 errors.Is 穿透 jwt.ErrInvalidToken；配套生命周期清单与 README 用法（#344）
+
+关联问题单：authx#343。
+
 ## [v0.19.1] — 2026-12-13
 
 - fix(jwt): Manager.Refresh 轮换继承旧 refresh 的 header typ（#330）——typ 与 kid 同为 header 面继承口径，此前 base 只继承 iss/kid/aud/Extra，共享通道签发（WithTypHeader("at+jwt") 落在旧 refresh 上）经一次轮换即把 RFC 9068 §2.1 形态标记静默丢掉；现从 old.Header["typ"] 走 WithTypHeader 同一写入口继承（typ 是 header 面非 claim），旧 refresh 无 typ 时零参与不注入（无 typ 形态 header 不多键）。直连 Manager 与共享通道两形态钉测试 + kid/iss/aud/Extra 继承回归；Flow 路径（issueTail 单源重注入 accessSignOpts）本就不受影响，回归照跑
