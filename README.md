@@ -66,6 +66,7 @@ go get github.com/oekit/authx@v0.19.1
 |---|---|---|
 | `hash` | `github.com/oekit/authx/hash` | `Md5Hex(s)`（32 位小写 hex）/ `Md5Bytes(b)`（16 字节）——非密码学场景专用（缓存键/幂等键/短唯一 code），输出格式稳定承诺永不更换；密码学摘要用 pkg/encoding Sha256Hex |
 | `jwt` | `github.com/oekit/authx/jwt` | RS256：`Sign(kp, opts...)` / `Parse(token, pub, opts...)`；HS256 对称共享密钥（#86）：`NewSymmetric(secret)`（≥32 字节构造期 fail-fast）/ `SymmetricSigner.Sign(opts...)` / `ParseSymmetric(token, secret, opts...)`——两形态共享 `WithIssuer/Subject/JTI/KeyID/TTL/NoExpiry/NotBefore/Claim` 签发选项与 `WithLeeway/WithAudience/WithExpectedIssuer/WithKeyIDResolver/WithSymmetricKeyIDResolver` 解析选项，header 缺省只含 alg 不带 typ、`WithKeyID` 追加 kid（OIDC id_token/JWKS 必需），入口绑定算法（RS256 入口只认 RS256、HS256 入口只认 HS256）关死 alg 混淆；解析产物 `Claims.Header`/`Claims.KeyID` 暴露 header 快照，claims 经 `Extra` 平铺收集；`KeyPair`/`GenerateKeyPair`/`MarshalKeyPairPEM`/`ParsePrivateKey`/`ParsePublicKey`（含 X.509 证书公钥） |
+| `jwt/jwks` | `github.com/oekit/authx/jwt/jwks` | JWKS 拉取/缓存/轮换验签助手（#343，Experimental）：`NewJWKSVerifier(url, WithHTTPClient/WithCacheTTL/WithMinRefreshInterval/WithClock)` 从 IdP `jwks_uri` 拉取并解析 kty=RSA 的 JWK（n/e/kid，base64url 无 padding）；`ResolveKey(kid)` 签名与 `jwt.WithKeyIDResolver` 直接兼容——缓存 TTL 刷新（缺省 10 分钟）+ 未知 kid 限流刷新（缺省最小间隔 30s，防令牌洪峰放大成对 IdP 的请求风暴），拉取失败且无缓存 fail-closed / 有旧缓存 stale-if-error（取舍见 godoc）；错误哨兵 `ErrUnknownKeyID`/`ErrFetchFailed`（错误链可与 `jwt.ErrInvalidToken` 同时 `errors.Is`）；`Refresh()` 显式预热/运维拉取 |
 | `uidgen` | `github.com/oekit/authx/uidgen` | `InitSnowflake(machineID) error`（fail-closed：machineID 越界/重复初始化返 error）/ `SnowflakeID()`（不返错，auto-init 兜底）+ `ExtractSnowflake*` 元数据；`UUID`/`ShortUUID`/`UUIDToUpper`/`ShortUUIDToUpper`/`UUIDWithHyphen`（手写 v4，零第三方）；`ULID()`/`ULIDFromTime(t)`/`ParseULID(s)`（26 字符 ULID，Crockford Base32，字典序 = 时间序，同毫秒严格递增，与 oklog/ulid 位兼容）；`RandomHex(n)` / `RandomString(alphabet, n)`（crypto/rand，拒绝采样；RandomString 按 rune 采样产合法 UTF-8，非法入参 panic——n<=0、空 alphabet、alphabet>256 字符）+ `RandomHexE`/`RandomStringE` error 返回变体（入参防呆不变，rand 读取失败返 error）+ `RandomHexFrom`/`RandomStringFrom(io.Reader)` 显式随机源变体（nil reader panic，io.ReadFull 短读循环读满） |
 | `validator` | `github.com/oekit/authx/validator` | `Validate(obj)` / `ValidateVar(field, tag)` / `ValidateVarNamed(field, fieldName, tag)`（struct tag；单变量校验用 Named 变体带字段名，`ValidateVar` 的字段名退化为兜底主语 "value"）；`RegisterValidation`（⚠️ 仅限 init 阶段，底层注册非并发安全）；`ValidationError.Errors()/Map()/Len()` 结构化字段错误；`SetDefault`/`Default` 可替换实现（atomic.Pointer 并发安全） |
 | `authz` | `github.com/oekit/authx/authz` | `TokenHash(token)`（sha256hex，黑名单/会话键空间唯一产出口）；`Revoker`（Revoke/Revoked/RevokeUser/RevokedUser——token 级 + 用户级截断）+ `MemRevoker`；`Session`/`SessionRegistry`（`Register(ctx, s, ttl)` TTL=refresh 剩余寿命 / `GetByRefreshHash` 轮换认领键 / `ListByUser` 管理端枚举 / `Kick(id)` 双 hash 拉黑+删键的**原子认领**（三态返回）/ `KickUser` 强踢全会话）；#196 存储适配层：`SessionStore`（Get/SetNX/Del/SAdd/SRem/SMembers/Expire/TTL 8 方法，原子性与 TTL 语义见接口注释）+ `StoreRegistry` 编排实现（`WithStorePrefix`，键布局/操作锁文档化）+ `MemSessionStore`/`MemRegistry` 内存实现 + `authz/authztest` 契约测试套件（`authztest.Run` 下游 store 同组用例）；`RevokeToken`/`RevokedToken` 原始令牌助手；无后台 goroutine，过期惰性出清 + `Sweep` |
@@ -105,6 +106,32 @@ if err := validator.Validate(&req); err != nil {
         // ve.Map() → field→message，直接喂 JSON 响应
     }
 }
+```
+
+### OIDC RP 验 id_token（JWKS，#343）
+
+discovery 与换票可继续用 `go-oidc` 等库，仅 id_token 验签收敛到 oekit——
+`jwt/jwks` 负责 JWKS 拉取/缓存/kid 轮换选钥，签名/exp/leeway 校验复用
+`jwt.Parse`：
+
+```go
+import (
+    "github.com/oekit/authx/jwt"
+    "github.com/oekit/authx/jwt/jwks"
+)
+
+// jwks_uri 取自 IdP discovery 文档（.well-known/openid-configuration）
+v, err := jwks.NewJWKSVerifier("https://idp.example.com/.well-known/jwks.json")
+if err != nil {
+    log.Fatal(err)
+}
+// id_token 由 OIDC 换票流程（如 go-oidc）取得
+claims, err := jwt.Parse(idToken, nil,
+    jwt.WithKeyIDResolver(v.ResolveKey), // 按 header kid 自动选公钥
+    jwt.WithExpectedIssuer("https://idp.example.com"),
+    jwt.WithAudience(clientID),
+)
+// 过期/签名坏/未知 kid 一律拒绝；未知 kid 且 IdP 故障 ⇒ fail-closed
 ```
 
 ## 设计说明

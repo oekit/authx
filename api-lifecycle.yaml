@@ -76,6 +76,10 @@ packages:
     level: Experimental
     since: v0.15.0
     reason: 分布式唯一 ID 与随机串（Snowflake 全局单例 + InitSnowflakeFromEnv、ExtractSnowflakeTime 家族、UUIDv4 委托 pkg/stringx 单源、RandomHex/RandomString 拒绝采样、WithNowFunc 时钟缝）。按本清单口径实测外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 auth/authz/jwt 编排自用不计入）。破坏史：v0.3.5 RandomHex 空长度 panic 化（#50）、v0.5.0 RandomString panic 化 + rune 口径（#88/#89）、v0.9.0 BREAKING 删旧式 Extract 函数族死代码（#132）、v0.13.0 InitSnowflakeFromEnv 缺 MACHINE_ID 由静默回落 0 改 fail-closed（显式公告「行为变更」）、v0.14.0 BREAKING module 改名（见头部基线）为最后已公告 breaking。故 since 记 v0.15.0。
+  - pkg: jwt/jwks
+    level: Experimental
+    since: v0.20.0
+    reason: JWKS 拉取/缓存/轮换验签助手（#343：NewJWKSVerifier 从 IdP jwks_uri 拉取并解析 kty=RSA 的 JWK n/e/kid，缓存 TTL 刷新 + 未知 kid 限流刷新（缺省最小间隔 30s），ResolveKey 签名与 jwt.WithKeyIDResolver 直接兼容；拉取失败无缓存 fail-closed、有旧缓存 stale-if-error，错误链 ErrUnknownKeyID/ErrFetchFailed）。零外部消费方（新落地包），按口径「新包默认 Experimental」定级；复用 jwt.Parse 的 RS256-only/强制 exp/leeway 校验语义，不另开解析面。自落地无 breaking，since 取首次落地发布版 v0.20.0。
   - pkg: .
     level: Experimental
     since: v0.16.0
