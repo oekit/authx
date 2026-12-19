@@ -66,6 +66,7 @@ breaking ⇒ v0.16.0；identity 为改名后新包，取首次落地版）。
 | `hash` | Experimental | v0.15.0 | 非密码学哈希助手，零外部消费方，升级风险自负 |
 | `identity` | Experimental | v0.16.0 | 协议中立身份契约（新包），不承诺兼容 |
 | `jwt` | Experimental | v0.15.0 | JWT 签发与校验，零外部生产消费方，升级风险自负 |
+| `jwt/jwks` | Experimental | v0.20.0 | JWKS 拉取/缓存/轮换选钥助手（#343，新包），不承诺兼容 |
 | `pwd` | Experimental | v0.15.0 | 密码策略与改密陈旧判定，零外部生产消费方，升级风险自负 |
 | `uidgen` | Experimental | v0.15.0 | 唯一 ID 与随机串，零外部生产消费方，升级风险自负 |
 | `validator` | Stable | v0.15.0 | validator 接口化门面：同一 minor 线内只 additive |

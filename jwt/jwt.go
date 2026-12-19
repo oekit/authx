@@ -20,7 +20,8 @@
 //
 // 多钥轮换解析：Claims.Header 始终是解析令牌的 header 快照（含 kid）；需要
 // 按 kid 选钥时用 WithKeyIDResolver（RS256）/ WithSymmetricKeyIDResolver
-// （HS256）注入回调，无需调用方自拆 JWT 三段。
+// （HS256）注入回调，无需调用方自拆 JWT 三段。JWKS 端点侧的拉取/缓存/
+// 轮换选钥助手见子包 jwt/jwks（#343，ResolveKey 可直接传入 WithKeyIDResolver）。
 // 生命周期: Experimental
 package jwt
 
