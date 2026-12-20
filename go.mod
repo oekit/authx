@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/golang-jwt/jwt/v5 v5.4.0
-	github.com/oekit/logx v0.15.1
+	github.com/oekit/logx v0.16.0
 	github.com/oekit/pkg v0.85.0
 )
 
