@@ -1,3 +1,9 @@
+## [v0.21.0] — 2026-12-22
+
+- feat(authz): 新增可选批量原语能力面 Batcher（Batch + 原子比较删除 DelIfEqual），StoreRegistry 在 store 实现时把互不依赖的连续原语组收口为一次往返（Register 双 SAdd 10→9；Kick Get+TTL/refresh 比较删除+锁释放/双 SRem/双 jti 比较删除 18→11），未实现逐条回退零行为差异；MemSessionStore 参考实现 + authztest 自动契约（#357）
+
+关联问题单：authx#357。
+
 ## [v0.20.0] — 2026-12-19
 
 - feat(jwt): JWKS 拉取/缓存/轮换验签助手（#343）——新增 jwt/jwks 子包（Experimental）：NewJWKSVerifier 从 IdP jwks_uri 拉取解析 RSA JWK，缓存 TTL 刷新 + 未知 kid 限流刷新，ResolveKey 兼容 jwt.WithKeyIDResolver；拉取失败无缓存 fail-closed、有旧缓存 stale-if-error，ErrUnknownKeyID/ErrFetchFailed 哨兵可 errors.Is 穿透 jwt.ErrInvalidToken；配套生命周期清单与 README 用法（#344）
