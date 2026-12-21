@@ -24,8 +24,14 @@
 //     索引实现；
 //   - authz/authztest 是对外契约测试套件：下游把自己的 SessionStore 实现塞进
 //     authztest.Run，即可覆盖原语语义与注册表行为（重复 ID、refreshHash 已挂载、
-//     Kick 三态/拉黑命中、KickUser 聚合计数等）。authx 自身用它回归
-//     MemSessionStore。
+//     Kick 三态/拉黑命中、KickUser 聚合计数等）；实现了可选能力面时自动追加
+//     对应契约用例（MGetter / Batcher）。authx 自身用它回归 MemSessionStore。
+//
+// 可选批量能力面（#357）：SessionStore 实现方按需追加
+// MGetter（MGet 批量读，#291）与 Batcher（Batch(context, []BatchOp) 批量原语，
+// 含原子比较删除 DelIfEqual）。StoreRegistry 在 store 实现对应能力时把互不依赖
+// 的连续原语组收口为一次往返（Register 双 SAdd；Kick 的 Get+TTL、refresh 索引
+// 比较删除+锁释放、双 SRem、双 jti 比较删除），未实现时逐条回退、行为零差异。
 //
 // 撤销语义两层：
 //

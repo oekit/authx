@@ -152,14 +152,11 @@ func (r *StoreRegistry) Register(ctx context.Context, s Session, ttl time.Durati
 	if err := r.mountJTIs(ctx, s, gen, ttl); err != nil {
 		return errors.Join(err, r.rollbackRegistration(ctx, s, gen))
 	}
-	// 用户索引集合 TTL 只延长不缩短（SAdd 契约）：短寿命会话不得提前抹掉
-	// 同用户的长寿命会话。
-	if err := r.store.SAdd(ctx, r.userKey(s.UserID), s.ID, ttl); err != nil {
-		return errors.Join(bizerrors.Wrapf(err, "authz: 登记用户索引失败"), r.rollbackRegistration(ctx, s, gen))
-	}
-	// 全量索引（#218，管理端 ListAll）：与用户索引同款 TTL 只延长不缩短。
-	if err := r.store.SAdd(ctx, r.allKey(), s.ID, ttl); err != nil {
-		return errors.Join(bizerrors.Wrapf(err, "authz: 登记全量索引失败"), r.rollbackRegistration(ctx, s, gen))
+	// 用户索引 + 全量索引（#218，管理端 ListAll）：集合 TTL 只延长不缩短
+	// （SAdd 契约）——短寿命会话不得提前抹掉同用户的长寿命会话。#357：两者
+	// 互不依赖，store 实现 Batcher 时收口为一次往返。
+	if err := r.addRegistrationIndexes(ctx, s, ttl); err != nil {
+		return errors.Join(err, r.rollbackRegistration(ctx, s, gen))
 	}
 	return nil
 }
@@ -397,7 +394,8 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 		// 另一 Register/Kick 正在临界区：按不存在返回（幂等强踢常态）。
 		return false, nil
 	}
-	stored, live, err := r.getSession(ctx, id)
+	// #357：读主键 + 读剩余寿命互不依赖，store 实现 Batcher 时收口为一次往返。
+	stored, live, remaining, ttlOK, err := r.readSessionWithTTL(ctx, id)
 	if err != nil {
 		idRelease()
 		return false, err
@@ -405,11 +403,6 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 	if !live {
 		idRelease()
 		return false, nil
-	}
-	remaining, ttlOK, err := r.store.TTL(ctx, r.idKey(id))
-	if err != nil {
-		idRelease()
-		return false, bizerrors.Wrapf(err, "authz: 读取会话剩余寿命失败")
 	}
 	idRelease()
 	if !ttlOK || remaining <= 0 {
@@ -651,12 +644,7 @@ func (r *StoreRegistry) cleanupIndexes(ctx context.Context, stored storedSession
 	if stored.Session.RefreshHash != "" {
 		r.cleanupRefreshIndex(rctx, stored)
 	}
-	if err := r.store.SRem(rctx, r.userKey(stored.Session.UserID), stored.Session.ID); err != nil {
-		log.CtxWarn(rctx, "下线后清理用户索引失败", "session_id", stored.Session.ID, logx.ErrKey, err)
-	}
-	if err := r.store.SRem(rctx, r.allKey(), stored.Session.ID); err != nil {
-		log.CtxWarn(rctx, "下线后清理全量索引失败", "session_id", stored.Session.ID, logx.ErrKey, err)
-	}
+	r.removeRegistrationIndexes(rctx, stored.Session)
 	for _, err := range r.cleanupJTIIndexes(rctx, stored) {
 		log.CtxWarn(rctx, "下线后清理 jti 索引失败", "session_id", stored.Session.ID, logx.ErrKey, err)
 	}
@@ -664,12 +652,40 @@ func (r *StoreRegistry) cleanupIndexes(ctx context.Context, stored storedSession
 
 // cleanupJTIIndexes 按代次删除会话的两枚 jti 索引（调用方持 ID 锁）。
 // 索引已被并发重建/覆盖（ID 或代次不匹配）⇒ 跳过，不得误删（#136 ABA 同构）。
+//
+// #357：store 实现 Batcher 时以 BatchDelIfEqual 原子比较删除收口（2 个 jti 仍
+// 只 1 次往返，且比较与删除原子化，消除 Get→Del 之间的竞态窗口）；未实现时
+// 回退逐条 Get→代次比对→Del，行为一致。
 func (r *StoreRegistry) cleanupJTIIndexes(ctx context.Context, stored storedSession) []error {
-	var errs []error
+	jtis := make([]string, 0, 2)
 	for _, jti := range []string{stored.Session.RefreshJTI, stored.Session.AccessJTI} {
-		if jti == "" {
-			continue
+		if jti != "" {
+			jtis = append(jtis, jti)
 		}
+	}
+	if len(jtis) == 0 {
+		return nil
+	}
+	if b, ok := r.store.(Batcher); ok {
+		expected, err := encodeMount(indexMount{ID: stored.Session.ID, Generation: stored.Generation})
+		if err != nil {
+			return []error{bizerrors.Wrapf(err, "序列化 jti 索引期望值失败")}
+		}
+		ops := make([]BatchOp, len(jtis))
+		for i, jti := range jtis {
+			ops[i] = BatchOp{Kind: BatchDelIfEqual, Key: r.jtiKey(jti), Value: expected}
+		}
+		res, err := b.Batch(ctx, ops)
+		if err != nil {
+			return []error{bizerrors.Wrapf(err, "批量清理 jti 索引失败")}
+		}
+		if err := batchLenErr(len(ops), len(res)); err != nil {
+			return []error{err}
+		}
+		return nil
+	}
+	var errs []error
+	for _, jti := range jtis {
 		key := r.jtiKey(jti)
 		raw, ok, err := r.store.Get(ctx, key)
 		if err != nil {
@@ -696,8 +712,12 @@ func (r *StoreRegistry) cleanupJTIIndexes(ctx context.Context, stored storedSess
 
 // cleanupRefreshIndex 在 refresh 锁内按代次删除 refresh 索引；锁被占用或存储
 // 故障时跳过（残留索引对读路径不可见，TTL 自然出清）。
+//
+// #357：store 实现 Batcher 时用 BatchDelIfEqual 把「代次比较 + 删除」原子化，
+// 并把锁释放并入同一批（2 次往返 → 1 次）；未实现时回退逐条 Get→比对→Del。
 func (r *StoreRegistry) cleanupRefreshIndex(ctx context.Context, stored storedSession) {
-	release, acquired, err := r.acquireLock(ctx, r.refreshLockKey(stored.Session.RefreshHash))
+	lockKey := r.refreshLockKey(stored.Session.RefreshHash)
+	release, acquired, err := r.acquireLock(ctx, lockKey)
 	if err != nil {
 		log.CtxWarn(ctx, "强踢后获取 refresh 索引锁失败，跳过清理", "session_id", stored.Session.ID, logx.ErrKey, err)
 		return
@@ -705,8 +725,33 @@ func (r *StoreRegistry) cleanupRefreshIndex(ctx context.Context, stored storedSe
 	if !acquired {
 		return
 	}
-	defer release()
 	key := r.refreshKey(stored.Session.RefreshHash)
+	if b, ok := r.store.(Batcher); ok {
+		expected, encErr := encodeMount(indexMount{ID: stored.Session.ID, Generation: stored.Generation})
+		if encErr != nil {
+			release()
+			log.CtxWarn(ctx, "强踢后序列化 refresh 索引期望值失败", "session_id", stored.Session.ID, logx.ErrKey, encErr)
+			return
+		}
+		// 批内顺序：先比较删除 refresh 索引，再释放 refresh 锁（锁在删除完成后
+		// 才释放，与逐条路径的 defer release 终态一致）。失败时兜底再释放一次
+		// （Del 幂等），确保锁不悬空。
+		res, batchErr := b.Batch(ctx, []BatchOp{
+			{Kind: BatchDelIfEqual, Key: key, Value: expected},
+			{Kind: BatchDel, Key: lockKey},
+		})
+		if batchErr != nil {
+			log.CtxWarn(ctx, "强踢后批量清理 refresh 索引失败", "session_id", stored.Session.ID, logx.ErrKey, batchErr)
+			r.releaseLock(ctx, lockKey)
+			return
+		}
+		if lenErr := batchLenErr(2, len(res)); lenErr != nil {
+			log.CtxWarn(ctx, "强踢后批量清理 refresh 索引结果违约", "session_id", stored.Session.ID, logx.ErrKey, lenErr)
+			r.releaseLock(ctx, lockKey)
+		}
+		return
+	}
+	defer release()
 	raw, ok, err := r.store.Get(ctx, key)
 	if err != nil {
 		log.CtxWarn(ctx, "强踢后读取 refresh 索引失败", "session_id", stored.Session.ID, logx.ErrKey, err)
@@ -726,6 +771,108 @@ func (r *StoreRegistry) cleanupRefreshIndex(ctx context.Context, stored storedSe
 	if _, err := r.store.Del(ctx, key); err != nil {
 		log.CtxWarn(ctx, "强踢后删除 refresh 索引失败", "session_id", stored.Session.ID, logx.ErrKey, err)
 	}
+}
+
+// addRegistrationIndexes 登记用户/全量索引（SAdd 只延长不缩短；#357：两者
+// 互不依赖，store 实现 Batcher 时收口为一次往返，未实现时逐条）。
+func (r *StoreRegistry) addRegistrationIndexes(ctx context.Context, s Session, ttl time.Duration) error {
+	if b, ok := r.store.(Batcher); ok {
+		ops := []BatchOp{
+			{Kind: BatchSAdd, Key: r.userKey(s.UserID), Member: s.ID, TTL: ttl},
+			{Kind: BatchSAdd, Key: r.allKey(), Member: s.ID, TTL: ttl},
+		}
+		res, err := b.Batch(ctx, ops)
+		if err != nil {
+			return bizerrors.Wrapf(err, "authz: 登记用户/全量索引失败")
+		}
+		if err := batchLenErr(len(ops), len(res)); err != nil {
+			return err
+		}
+		return nil
+	}
+	// 用户索引集合 TTL 只延长不缩短（SAdd 契约）：短寿命会话不得提前抹掉
+	// 同用户的长寿命会话。
+	if err := r.store.SAdd(ctx, r.userKey(s.UserID), s.ID, ttl); err != nil {
+		return bizerrors.Wrapf(err, "authz: 登记用户索引失败")
+	}
+	// 全量索引（#218，管理端 ListAll）：与用户索引同款 TTL 只延长不缩短。
+	if err := r.store.SAdd(ctx, r.allKey(), s.ID, ttl); err != nil {
+		return bizerrors.Wrapf(err, "authz: 登记全量索引失败")
+	}
+	return nil
+}
+
+// removeRegistrationIndexes 下线后尽力移除用户/全量索引成员（SRem 幂等；
+// #357：两者互不依赖，store 实现 Batcher 时收口为一次往返）。
+func (r *StoreRegistry) removeRegistrationIndexes(ctx context.Context, s Session) {
+	if b, ok := r.store.(Batcher); ok {
+		res, err := b.Batch(ctx, []BatchOp{
+			{Kind: BatchSRem, Key: r.userKey(s.UserID), Member: s.ID},
+			{Kind: BatchSRem, Key: r.allKey(), Member: s.ID},
+		})
+		if err != nil {
+			log.CtxWarn(ctx, "下线后批量清理用户/全量索引失败", "session_id", s.ID, logx.ErrKey, err)
+			return
+		}
+		if err := batchLenErr(2, len(res)); err != nil {
+			log.CtxWarn(ctx, "下线后批量清理用户/全量索引结果违约", "session_id", s.ID, logx.ErrKey, err)
+		}
+		return
+	}
+	if err := r.store.SRem(ctx, r.userKey(s.UserID), s.ID); err != nil {
+		log.CtxWarn(ctx, "下线后清理用户索引失败", "session_id", s.ID, logx.ErrKey, err)
+	}
+	if err := r.store.SRem(ctx, r.allKey(), s.ID); err != nil {
+		log.CtxWarn(ctx, "下线后清理全量索引失败", "session_id", s.ID, logx.ErrKey, err)
+	}
+}
+
+// readSessionWithTTL 读主键 + 主键剩余寿命（Kick 读快照前置，#357）：store
+// 实现 Batcher 时 Get+TTL 收口为一次往返（两者互不依赖），未实现时逐条调用。
+// 主键不存在 ⇒ live=false（不做 JSON 解码、不读 TTL 结果）。
+func (r *StoreRegistry) readSessionWithTTL(ctx context.Context, id string) (storedSession, bool, time.Duration, bool, error) {
+	key := r.idKey(id)
+	if b, ok := r.store.(Batcher); ok {
+		res, err := b.Batch(ctx, []BatchOp{
+			{Kind: BatchGet, Key: key},
+			{Kind: BatchTTL, Key: key},
+		})
+		if err != nil {
+			return storedSession{}, false, 0, false, bizerrors.Wrapf(err, "authz: 读取会话 %q 快照/剩余寿命失败", id)
+		}
+		if err := batchLenErr(2, len(res)); err != nil {
+			return storedSession{}, false, 0, false, err
+		}
+		if !res[0].OK {
+			return storedSession{}, false, 0, false, nil
+		}
+		var stored storedSession
+		if err := json.Unmarshal([]byte(res[0].Value), &stored); err != nil {
+			return storedSession{}, false, 0, false, bizerrors.Wrapf(err, "authz: 会话 %q 数据损坏", id)
+		}
+		return stored, true, res[1].TTL, res[1].OK, nil
+	}
+	stored, live, err := r.getSession(ctx, id)
+	if err != nil {
+		return storedSession{}, false, 0, false, err
+	}
+	if !live {
+		return storedSession{}, false, 0, false, nil
+	}
+	remaining, ttlOK, err := r.store.TTL(ctx, key)
+	if err != nil {
+		return storedSession{}, false, 0, false, bizerrors.Wrapf(err, "authz: 读取会话剩余寿命失败")
+	}
+	return stored, true, remaining, ttlOK, nil
+}
+
+// batchLenErr 校验 Batcher 返回长度与 ops 等长（违约方是 store 实现：点名违约
+// 的 error 上抛而非裸索引 panic，与 MGetter 长度契约同款，#331）。
+func batchLenErr(want, got int) error {
+	if got == want {
+		return nil
+	}
+	return bizerrors.Newf("authz: Batcher 违约——Batch 返回结果数与 ops 不一一对应（ops=%d results=%d），契约要求 results 与 ops 等长按位置对应", want, got)
 }
 
 // getSession 读主键并解码（不存在 ⇒ live=false）。
