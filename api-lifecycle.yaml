@@ -40,8 +40,8 @@ packages:
   # ── Stable（1 个）：有真实下游 + 判据面已定型 ──
   - pkg: validator
     level: Stable
-    since: v0.15.0
-    reason: go-playground/validator 接口化门面（struct tag 校验、自定义规则注册、ValidationError Unwrap 为 BizError 400 经 middleware.Fail 自动映射、ValidateVarNamed 带字段名单变量校验），本仓最老的工具原语之一（v0.1.0 时代落地）。按本清单口径实测消费方 1 个仓 1 个生产 import 文件 + 1 个测试文件（oekit/hertz：validatorh/handler.go）。破坏史：v0.6.0 注册面 fail-closed（nil 规则注册期 ErrNilValidationFunc、受限 tag panic 转校验失败、规则 panic 就地隔离）后导出面长期冻结；v0.14.0 BREAKING 仓与 module 改名 kitx→authx（显式公告「破坏性变更」，现 module 路径的承诺只能自此重算）为最后已公告 breaking，v0.15.0（改名残留清理）之后零变更。故稳定承诺自 v0.15.0（最后 breaking v0.14.0 的下一发布版）起算。
+    since: v0.22.0
+    reason: go-playground/validator 接口化门面（struct tag 校验、自定义规则注册、ValidationError Unwrap 为 BizError 400 经 middleware.Fail 自动映射、ValidateVarNamed 带字段名单变量校验），本仓最老的工具原语之一（v0.1.0 时代落地）。按本清单口径实测消费方 1 个仓 1 个生产 import 文件 + 1 个测试文件（oekit/hertz：validatorh/handler.go）。破坏史：v0.6.0 注册面 fail-closed（nil 规则注册期 ErrNilValidationFunc、受限 tag panic 转校验失败、规则 panic 就地隔离）后导出面长期冻结；v0.14.0 BREAKING 仓与 module 改名 kitx→authx（显式公告「破坏性变更」，现 module 路径的承诺只能自此重算）为最后已公告 breaking，v0.15.0（改名残留清理）之后零变更；v0.22.0 BREAKING 兼容清理：删除可选接口 VarValidatorWithName 兼容回退，ValidateVarNamed 提升为 Validator 接口必需方法（自定义实现须实现 ValidateVarNamed；包级 ValidateVarNamed 不再回退到 ValidateVar 把字段名退化为 "value"）。故稳定承诺自 v0.22.0 起算。
 
   # ── Experimental（9 个）：零外部生产消费方（仓内自用不计）/ 文档伞包 / 新契约包 ──
   - pkg: auth

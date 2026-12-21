@@ -19,6 +19,10 @@ type PlaygroundValidator struct {
 	validate *validator.Validate
 }
 
+// 编译期断言：PlaygroundValidator 实现 Validator 接口（含必需方法
+// ValidateVarNamed）。
+var _ Validator = (*PlaygroundValidator)(nil)
+
 // New 创建 PlaygroundValidator 实例。
 func New() *PlaygroundValidator {
 	v := validator.New()
@@ -64,10 +68,11 @@ func (pv *PlaygroundValidator) ValidateVar(field any, tag string) error {
 	return pv.validateVar(field, defaultVarFieldName, tag)
 }
 
-// ValidateVarNamed 验证单个变量并带上字段名。
+// ValidateVarNamed 验证单个变量并带上字段名（Validator 接口必需方法）。
 //
 // 错误消息的主语与 ValidationError.Map() 的键都用 fieldName——
-// 单变量校验最常见的用法（逐字段校验请求参数）需要知道是**哪个**字段没过。
+// 单变量校验最常见的用法（逐字段校验请求参数）需要知道是**哪个**字段没过；
+// fieldName 为空时回退兜底主语 "value"（不产生空键）。
 func (pv *PlaygroundValidator) ValidateVarNamed(field any, fieldName string, tag string) error {
 	if fieldName == "" {
 		fieldName = defaultVarFieldName
