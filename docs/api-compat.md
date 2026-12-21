@@ -69,7 +69,7 @@ breaking ⇒ v0.16.0；identity 为改名后新包，取首次落地版）。
 | `jwt/jwks` | Experimental | v0.20.0 | JWKS 拉取/缓存/轮换选钥助手（#343，新包），不承诺兼容 |
 | `pwd` | Experimental | v0.15.0 | 密码策略与改密陈旧判定，零外部生产消费方，升级风险自负 |
 | `uidgen` | Experimental | v0.15.0 | 唯一 ID 与随机串，零外部生产消费方，升级风险自负 |
-| `validator` | Stable | v0.15.0 | validator 接口化门面：同一 minor 线内只 additive |
+| `validator` | Stable | v0.22.0 | validator 接口化门面：同一 minor 线内只 additive |
 
 本波无 Deprecated 包，也无已标 `// Deprecated:` 的导出符号，`symbols` 段留空。
 后续符号退役按四件套登记（`since` / `remove` / `reason` / `replacement`），
@@ -87,8 +87,11 @@ breaking ⇒ v0.16.0；identity 为改名后新包，取首次落地版）。
 
 - **validator**：1 个消费仓 / 1 个生产 import 文件（`oekit/hertz`：
   validatorh/handler.go）。最老工具原语之一，v0.6.0 注册面 fail-closed 后
-  导出面长期冻结，v0.14.0 module 改名为最后已公告 breaking，v0.15.0 后零变更。
-  ⇒ **Stable**，承诺自 **v0.15.0** 起算。
+  导出面长期冻结，v0.14.0 module 改名为最后已公告 breaking，v0.15.0 后零变更；
+  v0.22.0 BREAKING 兼容清理：删除可选接口 `VarValidatorWithName` 兼容回退，
+  将 `ValidateVarNamed` 提升为 `Validator` 接口必需方法（自定义实现须实现该
+  方法；包级 `ValidateVarNamed` 不再回退到 `ValidateVar` 把字段名退化为
+  "value"）⇒ **Stable**，承诺自 **v0.22.0** 起算。
 - **identity**：1 个消费仓 / 2 个生产 import 文件（`oekit/middleware`：
   authx.go、auth.go 适配壳）。v0.16.0 新落地（2026-11-30）、发布面仅一个版本
   波，契约面虽刻意收窄仍按「新包默认 Experimental」⇒ **Experimental**，

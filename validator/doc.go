@@ -15,5 +15,8 @@
 //	// 直接验证结构体
 //	err := validator.Validate(&req)
 //
+//	// 单变量校验（带字段名；ValidateVarNamed 是 Validator 接口必需方法）
+//	err = validator.ValidateVarNamed("", "email", "required,email")
+//
 // 生命周期: Stable
 package validator

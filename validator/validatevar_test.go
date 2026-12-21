@@ -143,3 +143,34 @@ func TestValidateVar_MinMaxMessageByKind(t *testing.T) {
 		}
 	}
 }
+
+// namedDispatchValidator 记录 ValidateVarNamed 调用，用于钉住包级入口直接走
+// Validator 的必需方法（不再经可选接口类型断言/回退到 ValidateVar）。
+type namedDispatchValidator struct {
+	*PlaygroundValidator
+	gotFieldName string
+	gotTag       string
+}
+
+func (v *namedDispatchValidator) ValidateVarNamed(_ any, fieldName string, tag string) error {
+	v.gotFieldName = fieldName
+	v.gotTag = tag
+	return nil
+}
+
+// TestValidateVarNamed_UsesRequiredInterfaceMethod 回归：ValidateVarNamed 已
+// 提升为 Validator 接口必需方法，包级入口直接调用 Default().ValidateVarNamed，
+// 不存在把字段名退化为 "value" 的兼容回退分支。
+func TestValidateVarNamed_UsesRequiredInterfaceMethod(t *testing.T) {
+	old := Default()
+	t.Cleanup(func() { SetDefault(old) })
+
+	v := &namedDispatchValidator{PlaygroundValidator: New()}
+	SetDefault(v)
+	if err := ValidateVarNamed("ignored", "email", "required,email"); err != nil {
+		t.Fatalf("ValidateVarNamed() = %v, want nil", err)
+	}
+	if v.gotFieldName != "email" || v.gotTag != "required,email" {
+		t.Fatalf("ValidateVarNamed dispatch = (%q, %q), want (email, required,email)", v.gotFieldName, v.gotTag)
+	}
+}
