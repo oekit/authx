@@ -257,6 +257,86 @@ func RunStore(t *testing.T, newStore StoreFactory) {
 			t.Fatalf("长 TTL SAdd 必须延长集合寿命：TTL = (%v, %v, %v)", remaining, exists, err)
 		}
 	})
+
+	if b, ok := store.(authz.Batcher); ok {
+		t.Run("Batcher", func(t *testing.T) { runBatcherContract(t, store, b) })
+	}
+}
+
+// runBatcherContract 验证可选批量原语能力面（#357）的契约：Batch 结果按位置
+// 与 ops 一一对应、各原语语义与 SessionStore 逐条方法一致、DelIfEqual 为原子
+// 比较删除（集合键为违约目标须报错）。仅在 store 实现 authz.Batcher 时运行。
+func runBatcherContract(t *testing.T, store authz.SessionStore, b authz.Batcher) {
+	t.Helper()
+	ctx := context.Background()
+
+	if res, err := b.Batch(ctx, nil); err != nil || len(res) != 0 {
+		t.Fatalf("空 Batch = (%v, %v), want (empty, nil)", res, err)
+	}
+
+	k := key(t, "batch-k")
+	setKey := key(t, "batch-set")
+	ops := []authz.BatchOp{
+		{Kind: authz.BatchGet, Key: k},
+		{Kind: authz.BatchSetNX, Key: k, Value: "expect", TTL: time.Hour},
+		{Kind: authz.BatchGet, Key: k},
+		{Kind: authz.BatchTTL, Key: k},
+		{Kind: authz.BatchSetNX, Key: k, Value: "other", TTL: time.Hour},
+		{Kind: authz.BatchSAdd, Key: setKey, Member: "m1", TTL: time.Hour},
+		{Kind: authz.BatchDelIfEqual, Key: k, Value: "wrong"},
+		{Kind: authz.BatchDelIfEqual, Key: k, Value: "expect"},
+		{Kind: authz.BatchSRem, Key: setKey, Member: "m1"},
+		{Kind: authz.BatchDel, Key: k},
+	}
+	res, err := b.Batch(ctx, ops)
+	if err != nil {
+		t.Fatalf("Batch() error = %v", err)
+	}
+	if len(res) != len(ops) {
+		t.Fatalf("Batch 结果数 = %d, want %d（必须与 ops 一一对应）", len(res), len(ops))
+	}
+	if res[0].OK || res[0].Value != "" {
+		t.Fatalf("Get(missing) = %+v", res[0])
+	}
+	if !res[1].OK {
+		t.Fatal("SetNX(新键) 必须 OK=true")
+	}
+	if !res[2].OK || res[2].Value != "expect" {
+		t.Fatalf("Get = %+v, want value=expect ok=true", res[2])
+	}
+	if !res[3].OK || res[3].TTL <= 0 {
+		t.Fatalf("TTL = %+v, want ok=true TTL>0", res[3])
+	}
+	if res[4].OK {
+		t.Fatal("SetNX(已存在键) 必须 OK=false")
+	}
+	if res[6].OK {
+		t.Fatal("DelIfEqual(值不等) 必须 OK=false")
+	}
+	if !res[7].OK {
+		t.Fatal("DelIfEqual(值相等) 必须 OK=true")
+	}
+	if res[9].OK {
+		t.Fatal("Del(已删除键) 必须 OK=false")
+	}
+	if v, ok, err := store.Get(ctx, k); err != nil || ok || v != "" {
+		t.Fatalf("Batch 后 Get = (%q, %v, %v), want 空值/不存在", v, ok, err)
+	}
+	if members, err := store.SMembers(ctx, setKey); err != nil || len(members) != 0 {
+		t.Fatalf("Batch 后 SMembers = (%v, %v), want 空集", members, err)
+	}
+
+	// DelIfEqual 对集合键不是合法目标：实现应返回 error，不得误删集合。
+	set2 := key(t, "batch-set2")
+	if err := store.SAdd(ctx, set2, "m", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Batch(ctx, []authz.BatchOp{{Kind: authz.BatchDelIfEqual, Key: set2, Value: "m"}}); err == nil {
+		t.Fatal("DelIfEqual 作用于集合键必须报错（契约限字符串值键）")
+	}
+	if members, err := store.SMembers(ctx, set2); err != nil || len(members) != 1 {
+		t.Fatalf("DelIfEqual(集合键) 失败后集合必须保留: (%v, %v)", members, err)
+	}
 }
 
 // RunRegistry 跑基于 authz.NewStoreRegistry 的编排契约（下游 store 的最终验收面）。

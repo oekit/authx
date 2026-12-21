@@ -40,8 +40,10 @@ go get github.com/oekit/authx@v0.20.0
   Kick 双 hash 拉黑+删键的原子认领 / KickUser 强踢全会话）；`SessionStore`
   8 方法小接口 + `StoreRegistry` 编排层（#196：下游 Redis 适配器约 10 行即可
   替换 `MemRegistry`，不必重写索引语义）+ `MemRegistry`/`MemSessionStore`
-  内存实现 + `authz/authztest` 契约测试套件（下游 store 实现跑同一组用例）
-  ——与 `jwt` 校验面组合消费
+  内存实现 + 可选批量能力面 `MGetter`（批量读）/`Batcher`（批量原语，含原子比较
+  删除 `DelIfEqual`，#357；StoreRegistry 在 store 实现时收口互不依赖原语组、未
+  实现逐条回退）+ `authz/authztest` 契约测试套件（下游 store 实现跑同一组
+  用例，实现可选能力时自动追加对应契约）——与 `jwt` 校验面组合消费
 - `auth` —— 认证流**编排**：`Flow.IssuePair` 签发尾段（签发+会话登记一次落地）、
   `Flow.RotateRefresh` refresh 轮换+防重放（旧 refresh 单次使用，旧令牌二次
   使用恒 `ErrReplayed`）、`Flow.Logout` 登出双 token 撤销、`Flow.ParseAccess`
