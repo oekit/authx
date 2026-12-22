@@ -120,7 +120,7 @@ func (r *StoreRegistry) Register(ctx context.Context, s Session, ttl time.Durati
 	if ttl <= 0 {
 		return bizerrors.Newf("authz: Register 的 ttl 必须为正（got %v）——ttl 是 refresh 剩余寿命，零值透传等于登记长生会话（#65 同款纪律）", ttl)
 	}
-	release, acquired, err := r.acquireLock(ctx, r.idLockKey(s.ID))
+	release, _, acquired, err := r.acquireLock(ctx, r.idLockKey(s.ID))
 	if err != nil {
 		return err
 	}
@@ -386,7 +386,7 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	idRelease, acquired, err := r.acquireLock(ctx, r.idLockKey(id))
+	idRelease, _, acquired, err := r.acquireLock(ctx, r.idLockKey(id))
 	if err != nil {
 		return false, err
 	}
@@ -428,7 +428,7 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 
 	// 重锁后按代次复核（#136）：解锁-重锁窗口里同 ID 会话可能被其它 Kick
 	// 踢掉 + Register 重建，只判存在性会误删重建会话。
-	idRelease, acquired, err = r.acquireLock(ctx, r.idLockKey(id))
+	idRelease, _, acquired, err = r.acquireLock(ctx, r.idLockKey(id))
 	if err != nil {
 		return false, err
 	}
@@ -472,7 +472,7 @@ func (r *StoreRegistry) Delete(ctx context.Context, id string) (bool, error) {
 	if id == "" {
 		return false, nil
 	}
-	release, acquired, err := r.acquireLock(ctx, r.idLockKey(id))
+	release, _, acquired, err := r.acquireLock(ctx, r.idLockKey(id))
 	if err != nil {
 		return false, err
 	}
@@ -529,7 +529,7 @@ func (r *StoreRegistry) KickUser(ctx context.Context, userID string) (int, error
 // 重试一次。骨架与错误文案经 mountIndexUnique 单源（#226 收敛，与 jti 挂载
 // 原为逐字同构的两份）；refresh 侧多一层 refresh 锁（挂载/强踢互斥）。
 func (r *StoreRegistry) mountRefresh(ctx context.Context, id, refreshHash, gen string, ttl time.Duration) error {
-	release, acquired, err := r.acquireLock(ctx, r.refreshLockKey(refreshHash))
+	release, _, acquired, err := r.acquireLock(ctx, r.refreshLockKey(refreshHash))
 	if err != nil {
 		return err
 	}
@@ -717,7 +717,7 @@ func (r *StoreRegistry) cleanupJTIIndexes(ctx context.Context, stored storedSess
 // 并把锁释放并入同一批（2 次往返 → 1 次）；未实现时回退逐条 Get→比对→Del。
 func (r *StoreRegistry) cleanupRefreshIndex(ctx context.Context, stored storedSession) {
 	lockKey := r.refreshLockKey(stored.Session.RefreshHash)
-	release, acquired, err := r.acquireLock(ctx, lockKey)
+	release, token, acquired, err := r.acquireLock(ctx, lockKey)
 	if err != nil {
 		log.CtxWarn(ctx, "强踢后获取 refresh 索引锁失败，跳过清理", "session_id", stored.Session.ID, logx.ErrKey, err)
 		return
@@ -733,21 +733,22 @@ func (r *StoreRegistry) cleanupRefreshIndex(ctx context.Context, stored storedSe
 			log.CtxWarn(ctx, "强踢后序列化 refresh 索引期望值失败", "session_id", stored.Session.ID, logx.ErrKey, encErr)
 			return
 		}
-		// 批内顺序：先比较删除 refresh 索引，再释放 refresh 锁（锁在删除完成后
-		// 才释放，与逐条路径的 defer release 终态一致）。失败时兜底再释放一次
-		// （Del 幂等），确保锁不悬空。
+		// 批内顺序：先比较删除 refresh 索引，再按持有者 token 比较删除 refresh
+		// 锁（锁在删除完成后才释放，与逐条路径的 defer release 终态一致；锁
+		// 释放同样必须 compare-and-delete，防误删 TTL 过期后的新持有者锁）。
+		// 失败时兜底再释放一次（release 自带 token 比对），确保锁不悬空。
 		res, batchErr := b.Batch(ctx, []BatchOp{
 			{Kind: BatchDelIfEqual, Key: key, Value: expected},
-			{Kind: BatchDel, Key: lockKey},
+			{Kind: BatchDelIfEqual, Key: lockKey, Value: token},
 		})
 		if batchErr != nil {
 			log.CtxWarn(ctx, "强踢后批量清理 refresh 索引失败", "session_id", stored.Session.ID, logx.ErrKey, batchErr)
-			r.releaseLock(ctx, lockKey)
+			release()
 			return
 		}
 		if lenErr := batchLenErr(2, len(res)); lenErr != nil {
 			log.CtxWarn(ctx, "强踢后批量清理 refresh 索引结果违约", "session_id", stored.Session.ID, logx.ErrKey, lenErr)
-			r.releaseLock(ctx, lockKey)
+			release()
 		}
 		return
 	}
@@ -922,23 +923,72 @@ func decodeMount(raw string) (indexMount, error) {
 	return m, nil
 }
 
-// acquireLock 抢操作锁：返回释放函数；acquired=false 表示锁已被占用。
+// acquireLock 抢操作锁：锁值为随机 owner token（不再用固定值 "1"）；返回
+// 仅能按 token 比较删除的释放函数；acquired=false 表示锁已被占用。
 // 释放失败只记日志（锁 TTL 自愈），不改变调用方已落地结果。
-func (r *StoreRegistry) acquireLock(ctx context.Context, key string) (release func(), acquired bool, err error) {
-	ok, err := r.store.SetNX(ctx, key, "1", sessionOpLockTTL)
+func (r *StoreRegistry) acquireLock(ctx context.Context, key string) (release func(), token string, acquired bool, err error) {
+	token, err = newLockToken()
 	if err != nil {
-		return nil, false, bizerrors.Wrapf(err, "authz: 获取会话操作锁失败")
+		return nil, "", false, err
+	}
+	ok, err := r.store.SetNX(ctx, key, token, sessionOpLockTTL)
+	if err != nil {
+		return nil, "", false, bizerrors.Wrapf(err, "authz: 获取会话操作锁失败")
 	}
 	if !ok {
-		return nil, false, nil
+		return nil, "", false, nil
 	}
-	return func() { r.releaseLock(ctx, key) }, true, nil
+	return func() { r.releaseLock(ctx, key, token) }, token, true, nil
 }
 
-// releaseLock 尽力删除操作锁（调用方上下文可能已取消，用脱离取消的短超时上下文）。
-func (r *StoreRegistry) releaseLock(ctx context.Context, key string) {
+// newLockToken 生成操作锁的 owner token（32 hex 随机串；crypto/rand 故障显式
+// 上抛——锁所有权判定身份不可降级成固定值/空串）。
+func newLockToken() (string, error) {
+	token, err := uidgen.RandomHexE(16)
+	if err != nil {
+		return "", bizerrors.Wrapf(err, "authz: 生成会话操作锁 token 失败")
+	}
+	return token, nil
+}
+
+// releaseLock 尽力释放操作锁（调用方上下文可能已取消，用脱离取消的短超时
+// 上下文）：仅在键值仍等于本持有者 token 时删除（compare-and-delete）——锁
+// TTL 过期后新持有者可能已写入新 token，旧持有者无条件 Del 会误删新锁。
+// Batcher 用 BatchDelIfEqual 原子比较删除；非 Batcher 优先可选 DelIfEqual
+// 能力，未实现时降级 Get+比对+Del（尽力而为，锁 TTL 自愈兜底）。
+func (r *StoreRegistry) releaseLock(ctx context.Context, key, token string) {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
 	defer cancel()
+	if token == "" {
+		// 无 owner token：无法证明所有权，不删除（防误删）。
+		return
+	}
+	if b, ok := r.store.(Batcher); ok {
+		res, err := b.Batch(rctx, []BatchOp{{Kind: BatchDelIfEqual, Key: key, Value: token}})
+		if err != nil {
+			log.CtxWarn(rctx, "会话操作锁释放失败（等待 TTL 自然过期）", "key", key, logx.ErrKey, err)
+			return
+		}
+		if err := batchLenErr(1, len(res)); err != nil {
+			log.CtxWarn(rctx, "会话操作锁释放结果违约（等待 TTL 自然过期）", "key", key, logx.ErrKey, err)
+		}
+		return
+	}
+	if d, ok := r.store.(delIfEqualStore); ok {
+		if _, err := d.DelIfEqual(rctx, key, token); err != nil {
+			log.CtxWarn(rctx, "会话操作锁释放失败（等待 TTL 自然过期）", "key", key, logx.ErrKey, err)
+		}
+		return
+	}
+	// 降级：Get + 比对 + Del（无原子能力面下的最佳努力；锁 TTL 是最终自愈面）。
+	raw, ok, err := r.store.Get(rctx, key)
+	if err != nil {
+		log.CtxWarn(rctx, "读取会话操作锁失败（跳过释放，等待 TTL 自然过期）", "key", key, logx.ErrKey, err)
+		return
+	}
+	if !ok || raw != token {
+		return // 锁已过期/已被新持有者接管：不得误删
+	}
 	if _, err := r.store.Del(rctx, key); err != nil {
 		log.CtxWarn(rctx, "会话操作锁释放失败（等待 TTL 自然过期）", "key", key, logx.ErrKey, err)
 	}

@@ -59,6 +59,13 @@ type BatchResult struct {
 	TTL   time.Duration
 }
 
+// delIfEqualStore 是 SessionStore 的非批量可选能力面：实现 DelIfEqual 的
+// store 可在释放操作锁时用一次原子 compare-and-delete 收口；未实现时
+// StoreRegistry 降级为 Get+比对+Del（尽力而为，锁 TTL 自愈兜底）。
+type delIfEqualStore interface {
+	DelIfEqual(ctx context.Context, key, expect string) (bool, error)
+}
+
 // Batcher 是 SessionStore 的**可选批量原语能力**（性能扩展面，#357）：实现方
 // 支持时，StoreRegistry 把「互不依赖的连续原语组」收口为一次 Batch 调用（下游
 // 可用 go-redis TxPipeline + Lua 落地为一次往返）；未实现时全部回退逐条调用，

@@ -2,8 +2,13 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
+	gojwt "github.com/golang-jwt/jwt/v5"
+
+	"github.com/oekit/authx/authz"
 	"github.com/oekit/authx/jwt"
 )
 
@@ -86,4 +91,93 @@ func TestRotateRefreshAudienceInheritance_204(t *testing.T) {
 	}
 	// 会话仍在 reg（IssuePair 登记）✓
 	_ = reg
+}
+
+// #204 回归：旧 refresh 令牌的 aud 是运行期内容（HS256 同密钥任一签发方都可
+// 造 aud:"" / ["","svc"]），RotateRefresh 继承前必须过滤空串；全空不继承。
+// 修复前空串直接穿透 issueTail 的 jwt.WithAudienceClaims fail-fast panic，
+// 令牌内容击穿请求链。
+func TestRotateRefreshEmptyAudience_204(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	ctx := context.Background()
+
+	cases := []struct {
+		name    string
+		aud     any
+		wantAud []string
+	}{
+		{"aud 为空串", "", nil},
+		{"aud 数组含空串", []any{"", "svc-a"}, []string{"svc-a"}},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _, reg, clk := newTestFlow(t)
+			repo := &fakeRepo{user: &User{ID: "u1"}}
+
+			jti := fmt.Sprintf("rjti-aud-%d", i)
+			now := time.Now()
+			tok := gojwt.NewWithClaims(gojwt.SigningMethodHS256, gojwt.MapClaims{
+				"sub":        "u1",
+				"iat":        now.Unix(),
+				"exp":        now.Add(time.Hour).Unix(),
+				"jti":        jti,
+				"token_type": string(jwt.TokenRefresh),
+				"aud":        tc.aud,
+			})
+			tok.Header = map[string]any{"alg": "HS256"}
+			refresh, err := tok.SignedString(secret)
+			if err != nil {
+				t.Fatalf("SignedString() error = %v", err)
+			}
+
+			sess := authz.Session{
+				ID:          fmt.Sprintf("sess-aud-%d", i),
+				UserID:      "u1",
+				AccessJTI:   fmt.Sprintf("ajti-aud-%d", i),
+				RefreshJTI:  jti,
+				AccessHash:  authz.TokenHash("old-access"),
+				RefreshHash: authz.TokenHash(refresh),
+				LoginAt:     clk.Now(),
+			}
+			if err := reg.Register(ctx, sess, time.Hour); err != nil {
+				t.Fatalf("Register() error = %v", err)
+			}
+
+			var (
+				pair *TokenPair
+				u    *User
+			)
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("RotateRefresh panicked: %v（空 aud 不得击穿请求链）", r)
+					}
+				}()
+				pair, u, err = f.RotateRefresh(ctx, repo, refresh, SessionMeta{})
+			}()
+			if err != nil {
+				t.Fatalf("RotateRefresh() error = %v", err)
+			}
+			if len(u.Audience) != len(tc.wantAud) {
+				t.Fatalf("返回 User.Audience = %v, want %v", u.Audience, tc.wantAud)
+			}
+			for j, want := range tc.wantAud {
+				if u.Audience[j] != want {
+					t.Fatalf("返回 User.Audience = %v, want %v", u.Audience, tc.wantAud)
+				}
+			}
+			claims, err := f.jwt.ParseTyped(jwt.TokenAccess, pair.Access)
+			if err != nil {
+				t.Fatalf("ParseTyped(new access) error = %v", err)
+			}
+			if len(claims.Audience) != len(tc.wantAud) {
+				t.Fatalf("新 access aud = %v, want %v", claims.Audience, tc.wantAud)
+			}
+			for j, want := range tc.wantAud {
+				if claims.Audience[j] != want {
+					t.Fatalf("新 access aud = %v, want %v", claims.Audience, tc.wantAud)
+				}
+			}
+		})
+	}
 }

@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -291,6 +292,80 @@ func TestUnknownKidRefreshRateLimited(t *testing.T) {
 	if got := srv.hitCount(); got != 2 {
 		t.Fatalf("限流窗口外应允许第二次刷新, hits = %d, want 2", got)
 	}
+}
+
+// 无缓存且刷新被限流：错误语义必须保持 ErrFetchFailed（包装上次失败原因），
+// 不得退化成 ErrUnknownKeyID——无密钥快照时不存在「未知 kid」，调用方按
+// 错误链分流（拉取故障可重试 vs 未知 kid 令牌问题）。覆盖 ResolveKey 首次
+// 失败后窗口内复查，以及显式 Refresh 失败后窗口内 ResolveKey 两条路径。
+func TestNoCacheRateLimitedKeepsFetchFailed(t *testing.T) {
+	initTestKeys(t)
+	clock := newFakeClock()
+	srv := newJWKSServer(t)
+	srv.Serve(rsaJWK("k1", testKP1.Public, false))
+	srv.statusCode.Store(http.StatusInternalServerError)
+	v, err := NewJWKSVerifier(srv.URL, WithClock(clock.Now), WithMinRefreshInterval(time.Minute))
+	if err != nil {
+		t.Fatalf("NewJWKSVerifier() error = %v", err)
+	}
+
+	// 首次：实际发起拉取并失败（500），无缓存 ⇒ ErrFetchFailed。
+	if _, err := v.ResolveKey("k1"); !errors.Is(err, ErrFetchFailed) {
+		t.Fatalf("首次无缓存拉取失败必须返回 ErrFetchFailed, got %v", err)
+	}
+	if got := srv.hitCount(); got != 1 {
+		t.Fatalf("首次失败请求次数 = %d, want 1", got)
+	}
+	// 限流窗口内复查：不重打 IdP，错误仍是 ErrFetchFailed（带原因），
+	// 不得变为 ErrUnknownKeyID。
+	_, err = v.ResolveKey("k1")
+	if !errors.Is(err, ErrFetchFailed) {
+		t.Fatalf("限流窗口内无缓存错误必须保持 ErrFetchFailed, got %v", err)
+	}
+	if errors.Is(err, ErrUnknownKeyID) {
+		t.Fatalf("无缓存限流窗口不得退化为 ErrUnknownKeyID, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "500") {
+		t.Fatalf("ErrFetchFailed 应包装上次失败原因（状态 500）, got %v", err)
+	}
+	if got := srv.hitCount(); got != 1 {
+		t.Fatalf("限流窗口内不得重试拉取, hits = %d, want 1", got)
+	}
+
+	// 窗口外恢复：端点恢复 200 后重新拉取成功。
+	srv.statusCode.Store(http.StatusOK)
+	clock.Advance(time.Minute)
+	pub, err := v.ResolveKey("k1")
+	if err != nil || pub == nil || pub.N.Cmp(testKP1.Public.N) != 0 {
+		t.Fatalf("窗口外恢复后 ResolveKey = (pub=%v, err=%v), want k1 公钥", pub, err)
+	}
+	if got := srv.hitCount(); got != 2 {
+		t.Fatalf("窗口外恢复拉取后 hits = %d, want 2", got)
+	}
+
+	t.Run("显式Refresh失败后窗口内", func(t *testing.T) {
+		clock := newFakeClock()
+		srv := newJWKSServer(t)
+		srv.Serve(rsaJWK("k1", testKP1.Public, false))
+		srv.statusCode.Store(http.StatusBadGateway)
+		v, err := NewJWKSVerifier(srv.URL, WithClock(clock.Now), WithMinRefreshInterval(time.Minute))
+		if err != nil {
+			t.Fatalf("NewJWKSVerifier() error = %v", err)
+		}
+		if err := v.Refresh(); !errors.Is(err, ErrFetchFailed) {
+			t.Fatalf("Refresh() 失败必须返回 ErrFetchFailed, got %v", err)
+		}
+		_, err = v.ResolveKey("k1")
+		if !errors.Is(err, ErrFetchFailed) || errors.Is(err, ErrUnknownKeyID) {
+			t.Fatalf("Refresh 失败后无缓存限流窗口必须返回 ErrFetchFailed 且不是 ErrUnknownKeyID, got %v", err)
+		}
+		if !strings.Contains(err.Error(), "502") {
+			t.Fatalf("错误应包装 Refresh 的上次失败原因（502）, got %v", err)
+		}
+		if got := srv.hitCount(); got != 1 {
+			t.Fatalf("显式 Refresh 失败后窗口内不得重试, hits = %d, want 1", got)
+		}
+	})
 }
 
 // #343 验收：网络错误 fail-closed——拉取失败且无缓存 ⇒ 拒绝不放行（错误链

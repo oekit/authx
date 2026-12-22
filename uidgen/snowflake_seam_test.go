@@ -106,3 +106,80 @@ func TestWithNowFunc_InitSurface(t *testing.T) {
 		t.Fatalf("注入缝未生效: %v", ExtractSnowflakeTime(SnowflakeID()))
 	}
 }
+
+// TestSnowflake_Next_SequenceWrapUsesInjectedClock 回归：注入 nowFunc 后
+// next() 的 sequence 回绕分支仍混用 time.Now（#2026 深挖）：常规回绕的等
+// 下一 ms 必须由注入时钟驱动。假时钟在回绕后推进 1ms，ID 须落到下一毫秒、
+// 不重号。
+func TestSnowflake_Next_SequenceWrapUsesInjectedClock(t *testing.T) {
+	base := time.Now().UnixMilli()
+	calls := 0
+	s := &Snowflake{
+		epoch:              snowflakeEpoch,
+		machineID:          1,
+		clockBackTolerance: 5 * time.Second,
+	}
+	s.nowMs = func() int64 {
+		calls++
+		if calls <= 4098 {
+			return base
+		}
+		return base + 1
+	}
+	seen := make(map[int64]struct{}, 4097)
+	var lastID int64
+	for i := 0; i < 4097; i++ {
+		id := s.next()
+		if _, dup := seen[id]; dup {
+			t.Fatalf("第 %d 次发号出现重复 ID %d（回绕分支混用真实时钟）", i, id)
+		}
+		seen[id] = struct{}{}
+		lastID = id
+	}
+	if got := ExtractSnowflakeTime(lastID).UnixMilli(); got != base+1 {
+		t.Fatalf("回绕后应推进到注入时钟的下一毫秒，got ts=%d want %d", got, base+1)
+	}
+	if got := ExtractSnowflakeSequence(lastID); got != 0 {
+		t.Fatalf("回绕后新毫秒首号 sequence = %d, want 0", got)
+	}
+}
+
+// TestSnowflake_Next_SyntheticSequenceWrapAdvancesLastTS 回归：进位生成模式
+// 下 sequence 用尽必须按注入时钟判定真实时钟仍落后（synthetic 推进 lastTS），
+// 不得读真实 time.Now 把进位基准判成已追平而重号。
+func TestSnowflake_Next_SyntheticSequenceWrapAdvancesLastTS(t *testing.T) {
+	base := time.Now().UnixMilli()
+	old := base - 3_600_000
+	first := true
+	s := &Snowflake{
+		epoch:              snowflakeEpoch,
+		machineID:          1,
+		clockBackTolerance: 5 * time.Second,
+	}
+	s.nowMs = func() int64 {
+		if first {
+			first = false
+			return base
+		}
+		return old
+	}
+	seen := make(map[int64]struct{}, 4097)
+	var lastID int64
+	for i := 0; i < 4097; i++ {
+		id := s.next()
+		if _, dup := seen[id]; dup {
+			t.Fatalf("第 %d 次进位发号出现重复 ID %d（回绕分支混用真实时钟）", i, id)
+		}
+		seen[id] = struct{}{}
+		lastID = id
+	}
+	if !s.synthetic {
+		t.Fatal("注入时钟仍落后，应保持进位生成模式")
+	}
+	if got := ExtractSnowflakeTime(lastID).UnixMilli(); got != base+1 {
+		t.Fatalf("进位回绕应合成推进 lastTS 到 %d，got ts=%d", base+1, got)
+	}
+	if got := ExtractSnowflakeSequence(lastID); got != 1 {
+		t.Fatalf("进位回绕后 sequence = %d, want 1", got)
+	}
+}

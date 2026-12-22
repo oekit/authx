@@ -301,8 +301,11 @@ func (f *Flow) RotateRefresh(ctx context.Context, repo UserRepo, refresh string,
 	u := &User{ID: user.ID, Roles: roles, Claims: user.Claims}
 	// #204：旧令牌的 aud 自动继承到新令牌——轮换不丢受众（OAuth 场景 =
 	// 刷新后的令牌仍绑定同一 client，标准 aud 对接生态工具）。
-	if len(claims.Audience) > 0 {
-		u.Audience = claims.Audience
+	// aud 来自令牌内容（运行期数据，不是调用方配置）：先过滤空串再继承，
+	// 否则空串会穿透 issueTail 的 jwt.WithAudienceClaims fail-fast panic
+	//（HS256 同密钥任一签发方均可造 aud:""），全空则不继承（零参与）。
+	if aud := nonEmptyAud(claims.Audience); len(aud) > 0 {
+		u.Audience = aud
 	}
 	pair, err := f.issueTail(ctx, u, meta)
 	if err != nil {
@@ -414,6 +417,19 @@ func (f *Flow) checkRevoked(ctx context.Context, token string, claims *jwt.Claim
 		return fmt.Errorf("%w: 令牌已吊销", ErrUnauthorized)
 	}
 	return nil
+}
+
+// nonEmptyAud 过滤受众里的空串（与 jwt.pair.go 的 nonEmptyAud 同口径）：
+// 轮换继承的 aud 是运行期令牌内容，空串不得喂进签发侧 fail-fast 的
+// jwt.WithAudienceClaims（空受众 panic）。
+func nonEmptyAud(aud []string) []string {
+	out := make([]string, 0, len(aud))
+	for _, a := range aud {
+		if a != "" {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // iatOf 取签发时刻（无 iat 声明 ⇒ 零值——用户级陈旧判定 fail-closed 侧）。

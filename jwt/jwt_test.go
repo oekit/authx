@@ -580,6 +580,56 @@ func TestWithAudienceClaimsEmptyStringPanics(t *testing.T) {
 	_, _ = Sign(kp, WithSubject("u"), WithAudienceClaims("svc-a", ""))
 }
 
+// 解析侧零值选项 fail-fast：WithExpectedIssuer("") 与 WithAudience() 此前
+// 会静默关闭 iss/aud 校验（newParser 按空值跳过校验），现与 WithTTL(0)/
+// WithAudienceClaims("") 同款——选项应用时直接 panic。
+func TestParseZeroValueOptionsPanic(t *testing.T) {
+	kp := newTestKeyPair(t)
+	rsTok, err := Sign(kp, WithIssuer("self"), WithSubject("u"), WithTTL(time.Hour), WithAudienceClaims("svc-a"))
+	if err != nil {
+		t.Fatalf("Sign() error = %v", err)
+	}
+	signer := newTestSigner(t)
+	hsTok, err := signer.Sign(WithIssuer("self"), WithSubject("u"), WithTTL(time.Hour), WithAudienceClaims("svc-a"))
+	if err != nil {
+		t.Fatalf("Sign() HS256 error = %v", err)
+	}
+	m, err := NewManagerRS256(kp)
+	if err != nil {
+		t.Fatalf("NewManagerRS256() error = %v", err)
+	}
+
+	cases := []struct {
+		name string
+		opt  ParseOption
+		want string
+	}{
+		{"WithExpectedIssuer 空串", WithExpectedIssuer(""), "WithExpectedIssuer"},
+		{"WithAudience 零参", WithAudience(), "WithAudience"},
+		{"WithAudience 含空串", WithAudience("", "svc-a"), "WithAudience"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertPanic := func(what string, fn func()) {
+				t.Helper()
+				defer func() {
+					r := recover()
+					if r == nil {
+						t.Fatalf("%s 必须 fail-fast panic", what)
+					}
+					if msg, _ := r.(string); !strings.Contains(msg, tc.want) {
+						t.Fatalf("%s panic 消息应点名 %s，got %v", what, tc.want, r)
+					}
+				}()
+				fn()
+			}
+			assertPanic("Parse", func() { _, _ = Parse(rsTok, kp.Public, tc.opt) })
+			assertPanic("ParseSymmetric", func() { _, _ = ParseSymmetric(hsTok, testHS256Secret(t), tc.opt) })
+			assertPanic("Manager.ParseTyped", func() { _, _ = m.ParseTyped(TokenAccess, rsTok, tc.opt) })
+		})
+	}
+}
+
 // #117：#71 保留声明报错指引补上 aud 的签发出口——此前指引只列
 // WithIssuer/WithSubject/WithJTI/WithNotBefore，aud 只进不出。
 func TestSignReservedClaimErrorPointsToAudienceExit(t *testing.T) {
