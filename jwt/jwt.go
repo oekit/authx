@@ -434,21 +434,15 @@ func newParser(o *parseOptions, alg string) *gojwt.Parser {
 // 收进 Claims.Header（#195：kid/alg 等 header 字段解析后可直接读取）。
 //
 // 解析侧统一以 *zeroTimeClaims 送入（见 Parse/ParseSymmetric）——两个 Parse
-// 入口都走零值时间口径适配层；MapClaims 分支保留作兜底（防御第三方直接调用
-// 内部解析链的形态），不参与正常路径。
+// 入口都走零值时间口径适配层。此前保留的 gojwt.MapClaims / 值形态回退分支
+// 不可达（claimsFromToken 为未导出函数，唯一调用点是这两个 Parse 入口），
+// 已按死代码清理。
 func claimsFromToken(tok *gojwt.Token) (*Claims, error) {
-	var mc gojwt.MapClaims
-	switch c := tok.Claims.(type) {
-	case *zeroTimeClaims:
-		mc = gojwt.MapClaims(*c)
-	case zeroTimeClaims:
-		mc = gojwt.MapClaims(c)
-	case gojwt.MapClaims:
-		mc = c
-	default:
+	c, ok := tok.Claims.(*zeroTimeClaims)
+	if !ok {
 		return nil, fmt.Errorf("%w: 载荷类型异常", ErrInvalidToken)
 	}
-	out, err := claimsFromMap(mc)
+	out, err := claimsFromMap(gojwt.MapClaims(*c))
 	if err != nil {
 		return nil, err
 	}
