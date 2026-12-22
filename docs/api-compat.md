@@ -65,7 +65,7 @@ breaking ⇒ v0.16.0；identity 为改名后新包，取首次落地版）。
 | `authz/authztest` | Experimental | v0.15.0 | authz 存储契约套件（测试辅助件），升级风险自负 |
 | `hash` | Experimental | v0.15.0 | 非密码学哈希助手，零外部消费方，升级风险自负 |
 | `identity` | Experimental | v0.16.0 | 协议中立身份契约（新包），不承诺兼容 |
-| `jwt` | Experimental | v0.15.0 | JWT 签发与校验，零外部生产消费方，升级风险自负 |
+| `jwt` | Experimental | v0.23.0 | JWT 签发与校验，零外部生产消费方，升级风险自负；v0.23.0 清理不可达 MapClaims 回退分支（行为零变化） |
 | `jwt/jwks` | Experimental | v0.20.0 | JWKS 拉取/缓存/轮换选钥助手（#343，新包），不承诺兼容 |
 | `pwd` | Experimental | v0.15.0 | 密码策略与改密陈旧判定，零外部生产消费方，升级风险自负 |
 | `uidgen` | Experimental | v0.15.0 | 唯一 ID 与随机串，零外部生产消费方，升级风险自负 |
@@ -96,12 +96,17 @@ breaking ⇒ v0.16.0；identity 为改名后新包，取首次落地版）。
   authx.go、auth.go 适配壳）。v0.16.0 新落地（2026-11-30）、发布面仅一个版本
   波，契约面虽刻意收窄仍按「新包默认 Experimental」⇒ **Experimental**，
   `since` 记首次落地版 **v0.16.0**；Stable 晋升候选。
-- **auth / authz / authz/authztest / hash / jwt / pwd / uidgen**：oekit 工作区
+- **auth / authz / authz/authztest / hash / pwd / uidgen**：oekit 工作区
   外部生产消费 0 仓 / 0 文件（authx 仓内 auth↔jwt/authz/uidgen 编排互用、
   authztest 仓内自用均不计入消费方）⇒ 按口径默认 **Experimental**；v0.14.0
   module 改名为各自最后已公告 breaking，`since` 统一记 **v0.15.0**（各自改名
-  前的 breaking——jwt v0.9.0 强制 exp、uidgen v0.13.0 snowflake fail-closed
-  等——发生在旧 kitx 路径版本线上，详见 `api-lifecycle.yaml` reason）。
+  前的 breaking——uidgen v0.13.0 snowflake fail-closed 等——发生在旧 kitx
+  路径版本线上，详见 `api-lifecycle.yaml` reason）。
+- **jwt**：oekit 工作区外部生产消费 0 仓 / 0 文件（authx 仓内 auth 编排自用
+  不计入）⇒ 按口径默认 **Experimental**；v0.14.0 module 改名为最后已公告
+  breaking；v0.23.0 清理 `claimsFromToken` 中不可达的 `gojwt.MapClaims`/值
+  形态兼容回退分支（解析侧统一经 `*zeroTimeClaims`，未导出函数无第三方直接
+  调用路径，行为零变化）⇒ `since` 记本波目标发布版本 **v0.23.0**。
 - **根包 `.`**：文档伞包（仅 doc.go），零导出面、零消费方 ⇒ **Experimental**；
   另有 v0.15.0 改名残留清理（package 名 kitx→authx、logx 组件名变更，显式
   公告「观测面 breaking」）⇒ `since` 记 **v0.16.0**。

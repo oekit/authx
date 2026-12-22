@@ -66,8 +66,8 @@ packages:
     reason: 协议中立身份契约包（Subject/RequestInfo/Authorizer/TokenVerifier 四契约 + AuthorizerFunc/TokenVerifierFunc 闭包形态 + ErrInvalidToken/ErrForbidden 哨兵，stdlib-only 零新增 require，#269/治理审计 §4.1）。按本清单口径实测消费方 1 个仓 2 个生产 import 文件 + 1 个测试文件（oekit/middleware：authx.go、auth.go 适配壳）。判据成熟度低：v0.16.0 新落地（2026-11-30）、发布面仅一个版本波，虽契约面刻意收窄且已有真实下游，仍按「新包默认 Experimental」定级、升级风险自负；是 Stable 晋升候选。自落地无 breaking，since 取首次落地发布版 v0.16.0。
   - pkg: jwt
     level: Experimental
-    since: v0.15.0
-    reason: JWT 签发与校验（RS256/HS256 双形态、Manager 双令牌对 IssuePair/ParseTyped/Refresh、WithKeyID/WithKeyIDResolver 多钥轮换、解析侧缺省强制 exp #135 与 WithAllowNoExpiry 豁免、WithNow 时钟缝）。按本清单口径实测外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 auth 编排自用不计入）。破坏史：v0.4.2 BREAKING WithTTL(0) panic + WithNoExpiry（#65）、v0.9.0 BREAKING 解析侧缺省强制 exp（#135）；v0.14.0 BREAKING module 改名（见头部基线）为现 module 路径下最后已公告 breaking；v0.17.1 golang-jwt v5.4.0 零值时间适配属向 #135 已声明契约收敛的修复；v0.18.0 WithTypHeader + WithAccessOnly/WithRefreshOnly（RFC 9068 AS 面，additive，header 缺省窄契约 #195 不变）。故 since 记 v0.15.0。
+    since: v0.23.0
+    reason: JWT 签发与校验（RS256/HS256 双形态、Manager 双令牌对 IssuePair/ParseTyped/Refresh、WithKeyID/WithKeyIDResolver 多钥轮换、解析侧缺省强制 exp #135 与 WithAllowNoExpiry 豁免、WithNow 时钟缝）。按本清单口径实测外部生产消费方 0 个仓 0 个 import 文件（authx 仓内 auth 编排自用不计入）。破坏史：v0.4.2 BREAKING WithTTL(0) panic + WithNoExpiry（#65）、v0.9.0 BREAKING 解析侧缺省强制 exp（#135）；v0.14.0 BREAKING module 改名（见头部基线）为现 module 路径下最后已公告 breaking；v0.17.1 golang-jwt v5.4.0 零值时间适配属向 #135 已声明契约收敛的修复；v0.18.0 WithTypHeader + WithAccessOnly/WithRefreshOnly（RFC 9068 AS 面，additive，header 缺省窄契约 #195 不变）；v0.23.0 清理 claimsFromToken 中不可达的 gojwt.MapClaims/值形态兼容回退分支（解析侧统一经 *zeroTimeClaims，未导出函数无第三方直接调用路径，行为零变化；WithTTL 负值仍按既有注释允许构造过期令牌）。故 since 记本波目标发布版本 v0.23.0。
   - pkg: pwd
     level: Experimental
     since: v0.15.0
