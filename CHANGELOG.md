@@ -1,3 +1,7 @@
+## [v0.23.0] — 2026-12-22
+
+- refactor(jwt): 删除 claimsFromToken 不可达的 MapClaims/值形态回退分支（仅保留 *zeroTimeClaims 路径）
+
 ## [v0.22.0] — 2026-12-22
 
 - BREAKING(validator): 删除 VarValidatorWithName 可选接口回退——ValidateVarNamed 并入 Validator 必需接口（字段名退化为 "value" 的兼容路径删除）
