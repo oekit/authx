@@ -1,3 +1,7 @@
+## [v0.22.0] — 2026-12-22
+
+- BREAKING(validator): 删除 VarValidatorWithName 可选接口回退——ValidateVarNamed 并入 Validator 必需接口（字段名退化为 "value" 的兼容路径删除）
+
 ## [v0.21.0] — 2026-12-22
 
 - feat(authz): 新增可选批量原语能力面 Batcher（Batch + 原子比较删除 DelIfEqual），StoreRegistry 在 store 实现时把互不依赖的连续原语组收口为一次往返（Register 双 SAdd 10→9；Kick Get+TTL/refresh 比较删除+锁释放/双 SRem/双 jti 比较删除 18→11），未实现逐条回退零行为差异；MemSessionStore 参考实现 + authztest 自动契约（#357）
