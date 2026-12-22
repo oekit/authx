@@ -1,3 +1,11 @@
+## [v0.24.0] — 2026-12-23
+
+- fix(auth): Flow.RotateRefresh 过滤旧 refresh token 空 aud，避免 WithAudienceClaims panic
+BREAKING(jwt): WithExpectedIssuer("")/WithAudience()/WithAudience("") 选项应用时 fail-fast panic（不再静默关闭 iss/aud 校验）
+fix(authz): StoreRegistry 操作锁随机 owner token + compare-and-delete，防误删新持有者锁
+fix(jwks): 限流窗口无缓存保持 ErrFetchFailed 并保留上次失败原因
+fix(uidgen): Snowflake 注入时钟统一走 nowUnixMilli
+
 ## [v0.23.0] — 2026-12-22
 
 - refactor(jwt): 删除 claimsFromToken 不可达的 MapClaims/值形态回退分支（仅保留 *zeroTimeClaims 路径）
