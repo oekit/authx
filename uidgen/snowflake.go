@@ -282,7 +282,7 @@ func (s *Snowflake) next() int64 {
 			// 同 ms 内：递增 sequence
 			s.sequence = (s.sequence + 1) & sequenceMask
 			if s.sequence == 0 {
-				if time.Now().UnixMilli() < s.lastTS {
+				if s.nowUnixMilli() < s.lastTS {
 					// 进位生成模式下的 sequence 用尽：合成推进 1ms——
 					// 不能等真实时钟，那是 #72 要消灭的无限等待
 					s.lastTS++
@@ -290,7 +290,8 @@ func (s *Snowflake) next() int64 {
 					// 常规 sequence 用完（4096/ms），必须等下一 ms
 					// 持锁等：不能释放，否则下一个 caller 会从 0 递增
 					// 拿到 seq=1 但 seq=1 本 ms 已经发过，撞号.
-					for time.Now().UnixMilli() == s.lastTS {
+					// 统一走注入时钟缝 s.nowUnixMilli（不得回退 time.Now）。
+					for s.nowUnixMilli() == s.lastTS {
 						time.Sleep(time.Microsecond * 100)
 					}
 				}

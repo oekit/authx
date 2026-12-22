@@ -122,7 +122,7 @@ func TestIssuePairHS256RoundTrip(t *testing.T) {
 			t.Fatalf("[%s] header[alg] = %v, want HS256", name, hdr["alg"])
 		}
 	}
-	if _, err := m.ParseTyped(TokenAccess, access, WithExpectedIssuer("")); err != nil {
+	if _, err := m.ParseTyped(TokenAccess, access); err != nil {
 		t.Fatalf("ParseTyped(access) error = %v", err)
 	}
 	rc, err := m.ParseTyped(TokenRefresh, refresh)

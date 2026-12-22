@@ -200,7 +200,9 @@ func newBatchTestSession(id string) Session {
 }
 
 // TestStoreRegistryBatcherRegisterRoundtrips #357：Register 的两个 SAdd（用户
-// 索引/全量索引）互不依赖，store 实现 Batcher 时收口为 1 次批量（10→9 往返）。
+// 索引/全量索引）互不依赖，store 实现 Batcher 时收口为 1 次批量（往返 10→9）；
+// 非 Batcher 路径两把锁的释放走 Get+比对+Del 降级（比旧无条件 Del 多 2 次
+// 往返，12），Batcher 路径锁释放各 1 个比较删除批（共 3 批 4 op）。
 func TestStoreRegistryBatcherRegisterRoundtrips(t *testing.T) {
 	ctx := context.Background()
 
@@ -212,8 +214,8 @@ func TestStoreRegistryBatcherRegisterRoundtrips(t *testing.T) {
 	if err := regPlain.Register(ctx, newBatchTestSession("plain-sess"), time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	if got, _, _ := plain.snapshot(); got != 10 {
-		t.Fatalf("回退 Register 往返 = %d, want 10", got)
+	if got, _, _ := plain.snapshot(); got != 12 {
+		t.Fatalf("回退 Register 往返 = %d, want 12", got)
 	}
 
 	bc := &batchCounter{rtCounter: &rtCounter{inner: NewMemSessionStore()}}
@@ -229,8 +231,8 @@ func TestStoreRegistryBatcherRegisterRoundtrips(t *testing.T) {
 	if rt != 9 {
 		t.Fatalf("批量 Register 往返 = %d, want 9（10→9）", rt)
 	}
-	if batches != 1 || ops != 2 {
-		t.Fatalf("批量 Register 批次数/操作数 = (%d,%d), want (1,2)", batches, ops)
+	if batches != 3 || ops != 4 {
+		t.Fatalf("批量 Register 批次数/操作数 = (%d,%d), want (3,4)（SAdd 批 + 两把锁的比较删除各 1 批）", batches, ops)
 	}
 	// 行为等价：主键/两族索引/用户与全量索引均可读。
 	got, err := regBatch.GetByID(ctx, "batch-sess")
@@ -249,7 +251,9 @@ func TestStoreRegistryBatcherRegisterRoundtrips(t *testing.T) {
 
 // TestStoreRegistryBatcherKickRoundtrips #357：Kick 的独立原语组（Get+TTL、
 // refresh 比较删除+锁释放、双 SRem、双 jti 比较删除）在 Batcher 下各收口为
-// 一次往返（store 往返 18→11），终态与回退路径一致。
+// 一次往返；锁释放改为 owner token 比较删除后，Batcher 下为 6 批 10 op
+// （往返仍 11），回退路径三把锁走 Get+比对+Del 降级（往返 21）。终态与
+// 回退路径一致。
 func TestStoreRegistryBatcherKickRoundtrips(t *testing.T) {
 	ctx := context.Background()
 	for _, useBatch := range []bool{false, true} {
@@ -291,13 +295,13 @@ func TestStoreRegistryBatcherKickRoundtrips(t *testing.T) {
 				if rt != 11 {
 					t.Fatalf("批量 Kick store 往返 = %d, want 11（18→11）", rt)
 				}
-				if batches != 4 || ops != 8 {
-					t.Fatalf("批量 Kick 批次数/操作数 = (%d,%d), want (4,8)", batches, ops)
+				if batches != 6 || ops != 10 {
+					t.Fatalf("批量 Kick 批次数/操作数 = (%d,%d), want (6,10)（含两把 ID 锁各一次比较删除批）", batches, ops)
 				}
 			} else {
 				rt, _, _ = rc.snapshot()
-				if rt != 18 {
-					t.Fatalf("回退 Kick store 往返 = %d, want 18", rt)
+				if rt != 21 {
+					t.Fatalf("回退 Kick store 往返 = %d, want 21（含三把锁的 Get+比对+Del 降级）", rt)
 				}
 			}
 			// 终态一致：主键/refresh/jti 索引均已删，用户/全量索引成员已移除。

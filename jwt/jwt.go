@@ -313,8 +313,23 @@ func WithAllowNoExpiry() ParseOption { return func(o *parseOptions) { o.allowNoE
 // WithAudience 设置期望受众（#66）：令牌 aud 命中任一即通过；令牌无 aud 时
 // 拒绝（fail-closed）。不设置时不校验 aud（向后兼容）——签名校验只证明
 // 「是我的 key 签的」，不证明「是签给我的」；同密钥多受众场景必须显式配置。
+//
+// 零参与/空串 fail-fast：WithAudience()（零参）与含空串的期望受众在选项
+// 应用时直接 panic——零参等价于静默关闭 aud 校验，空串是配置零值透传最
+// 常见的形态（与 WithTTL(0)/WithAudienceClaims("") 同款纪律，#65/#117）。
+// 确需不校验 aud 请不要传本选项。入参即刻 slices.Clone 拷贝。
 func WithAudience(expected ...string) ParseOption {
-	return func(o *parseOptions) { o.audience = expected }
+	return func(o *parseOptions) {
+		if len(expected) == 0 {
+			panic("jwt: WithAudience() 至少需要一个期望受众——零参 option 会静默关闭 aud fail-closed 校验（#66）；不校验 aud 请不要传本选项")
+		}
+		for _, a := range expected {
+			if a == "" {
+				panic("jwt: WithAudience 的期望受众不能是空串——空受众是配置零值透传的最常见形态，会让 aud 校验失效（#66/#117）")
+			}
+		}
+		o.audience = slices.Clone(expected)
+	}
 }
 
 // WithExpectedIssuer 设置期望签发者（#95）：令牌 iss 必须与之严格相等才通过；
@@ -323,13 +338,22 @@ func WithAudience(expected ...string) ParseOption {
 // 证明「是约定的签发方签的」；共享密钥（HS256）多签发方场景下，任意持钥方
 // 都能签出 iss 为任意值的令牌，必须显式钉住来源。
 //
+// expected 为空串时选项应用即 panic（fail-fast）：空串会静默关闭 iss 校验，
+// 是配置零值透传最常见的形态（与 WithTTL(0)/WithAudienceClaims("") 同款
+// 纪律，#65/#117）；确需不校验 iss 请不要传本选项。
+//
 // 名字不是 WithIssuer：签发侧已有 WithIssuer(iss) SignOption（写入 iss），
 // Go 不允许同名重载；解析侧取「期望」语义与 WithAudience（期望受众）对称。
 // 上游 golang-jwt 的校验是严格相等 + iss 必须存在（缺失报
 // ErrTokenRequiredClaimMissing、不匹配报 ErrTokenInvalidIssuer、类型异常报
 // ErrTokenUnverifiable，均可经错误链 errors.Is，#70）。
 func WithExpectedIssuer(expected string) ParseOption {
-	return func(o *parseOptions) { o.issuer = expected }
+	return func(o *parseOptions) {
+		if expected == "" {
+			panic("jwt: WithExpectedIssuer(\"\") 的签发者不能为空串——空串会静默关闭 iss fail-closed 校验（#95）；不校验 iss 请不要传本选项")
+		}
+		o.issuer = expected
+	}
 }
 
 // WithKeyIDResolver 设置 RS256 按 header kid 选公钥的回调（#195）：多钥轮换/

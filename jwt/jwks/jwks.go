@@ -141,6 +141,7 @@ type JWKSVerifier struct {
 	keys          map[string]*rsa.PublicKey
 	fetchedAt     time.Time // 最近一次成功拉取时刻；zero 表示从未成功
 	lastAttemptAt time.Time // 最近一次拉取尝试时刻（限流基准，成败都算）
+	lastFetchErr  error     // 最近一次拉取失败原因（成功清空；无缓存被限流时用于保持 ErrFetchFailed 语义）
 }
 
 // NewJWKSVerifier 构造 JWKS 验签助手。url 必须是合法的 http/https URL
@@ -199,12 +200,29 @@ func (v *JWKSVerifier) ResolveKey(kid string) (*rsa.PublicKey, error) {
 	now := v.nowFn()
 
 	var fetchErr error
+	var attempted bool
 	// 缓存缺失或过期 ⇒ 限流刷新；未知 kid 分支在下方统一兜底。
 	if v.keys == nil || now.Sub(v.fetchedAt) >= v.cacheTTL {
-		_, fetchErr = v.refreshLocked(now)
+		attempted, fetchErr = v.refreshLocked(now)
 	}
 	if pub, ok := v.keys[kid]; ok {
 		return pub, nil
+	}
+	if v.keys == nil {
+		// 无缓存不存在「未知 kid」语义——没有密钥快照只有拉取失败/限流等待。
+		// 被限流时 refreshLocked 返回 (false, nil)，此处必须保留 ErrFetchFailed
+		// 并包装上次失败原因，不能退化成 ErrUnknownKeyID（调用方按错误链分流：
+		// 拉取故障可重试、未知 kid 是令牌问题）。
+		if fetchErr != nil {
+			return nil, bizerrors.Wrapf(fetchErr, "按 kid %q 选公钥失败", kid)
+		}
+		if !attempted {
+			if v.lastFetchErr != nil {
+				return nil, bizerrors.Wrapf(v.lastFetchErr, "按 kid %q 选公钥失败（无缓存且处于刷新限流窗口，不重试；上次拉取失败）", kid)
+			}
+			return nil, bizerrors.Wrapf(ErrFetchFailed, "按 kid %q 选公钥失败（无缓存且处于刷新限流窗口，不重试）", kid)
+		}
+		return nil, bizerrors.Wrapf(ErrFetchFailed, "按 kid %q 选公钥失败（无缓存）", kid)
 	}
 	if fetchErr == nil {
 		// 缓存尚新鲜但无该 kid（缓存可能是轮换前的快照）⇒ 再触发一次限流
@@ -231,10 +249,12 @@ func (v *JWKSVerifier) Refresh() error {
 	v.lastAttemptAt = now
 	keys, err := v.fetch()
 	if err != nil {
+		v.lastFetchErr = err
 		return err
 	}
 	v.keys = keys
 	v.fetchedAt = now
+	v.lastFetchErr = nil
 	return nil
 }
 
@@ -247,11 +267,14 @@ func (v *JWKSVerifier) refreshLocked(now time.Time) (bool, error) {
 	v.lastAttemptAt = now
 	keys, err := v.fetch()
 	if err != nil {
-		// 拉取失败不动旧缓存：stale-if-error 的兜底材料。
+		// 拉取失败不动旧缓存：stale-if-error 的兜底材料；失败原因留存供
+		// 无缓存限流窗口内的 ResolveKey 保持 ErrFetchFailed 语义。
+		v.lastFetchErr = err
 		return true, err
 	}
 	v.keys = keys
 	v.fetchedAt = now
+	v.lastFetchErr = nil
 	return true, nil
 }
 
