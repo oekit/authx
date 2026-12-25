@@ -386,19 +386,59 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	idRelease, _, acquired, err := r.acquireLock(ctx, r.idLockKey(id))
-	if err != nil {
-		return false, err
-	}
-	if !acquired {
-		// 另一 Register/Kick 正在临界区：按不存在返回（幂等强踢常态）。
-		return false, nil
-	}
-	// #357：读主键 + 读剩余寿命互不依赖，store 实现 Batcher 时收口为一次往返。
-	stored, live, remaining, ttlOK, err := r.readSessionWithTTL(ctx, id)
-	if err != nil {
-		idRelease()
-		return false, err
+	var (
+		idRelease func()
+		stored    storedSession
+		live      bool
+		remaining time.Duration
+		ttlOK     bool
+	)
+	if b, ok := r.store.(Batcher); ok {
+		// #357 续：抢 ID 锁、读主键快照与剩余寿命互不依赖，一次 Batch 收口
+		// 为一次往返（此前 2 次）。锁未抢到时读到的快照直接丢弃（无副作用读）。
+		token, terr := newLockToken()
+		if terr != nil {
+			return false, terr
+		}
+		res, berr := b.Batch(ctx, []BatchOp{
+			{Kind: BatchSetNX, Key: r.idLockKey(id), Value: token, TTL: sessionOpLockTTL},
+			{Kind: BatchGet, Key: r.idKey(id)},
+			{Kind: BatchTTL, Key: r.idKey(id)},
+		})
+		if berr != nil {
+			return false, bizerrors.Wrapf(berr, "authz: 获取会话操作锁失败")
+		}
+		if lerr := batchLenErr(3, len(res)); lerr != nil {
+			return false, lerr
+		}
+		if !res[0].OK {
+			// 另一 Register/Kick 正在临界区：按不存在返回（幂等强踢常态）。
+			return false, nil
+		}
+		idRelease = func() { r.releaseLock(ctx, r.idLockKey(id), token) }
+		if res[1].OK {
+			if derr := json.Unmarshal([]byte(res[1].Value), &stored); derr != nil {
+				idRelease()
+				return false, bizerrors.Wrapf(derr, "authz: 会话 %q 数据损坏", id)
+			}
+			live = true
+		}
+		remaining, ttlOK = res[2].TTL, res[2].OK
+	} else {
+		release, _, acquired, err := r.acquireLock(ctx, r.idLockKey(id))
+		if err != nil {
+			return false, err
+		}
+		if !acquired {
+			// 另一 Register/Kick 正在临界区：按不存在返回（幂等强踢常态）。
+			return false, nil
+		}
+		idRelease = release
+		stored, live, remaining, ttlOK, err = r.readSessionWithTTL(ctx, id)
+		if err != nil {
+			idRelease()
+			return false, err
+		}
 	}
 	if !live {
 		idRelease()
@@ -409,42 +449,67 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 		// 自然过期：不拉黑（令牌本就过期），索引残留由 TTL/下次挂载清理。
 		return false, nil
 	}
-
-	var errs []error
-	if stored.Session.AccessHash != "" {
-		if err := r.rev.Revoke(ctx, stored.Session.AccessHash, remaining); err != nil {
-			errs = append(errs, bizerrors.Wrapf(err, "拉黑 access"))
-		}
-	}
-	if stored.Session.RefreshHash != "" {
-		if err := r.rev.Revoke(ctx, stored.Session.RefreshHash, remaining); err != nil {
-			errs = append(errs, bizerrors.Wrapf(err, "拉黑 refresh"))
-		}
-	}
-	if len(errs) > 0 {
-		// 双路拉黑失败聚合；登记保留（不信「主键已删但令牌还活着」的假下线）。
-		return false, errors.Join(errs...)
+	if err := r.revokeSessionHashes(ctx, &stored.Session, remaining); err != nil {
+		return false, err
 	}
 
 	// 重锁后按代次复核（#136）：解锁-重锁窗口里同 ID 会话可能被其它 Kick
 	// 踢掉 + Register 重建，只判存在性会误删重建会话。
-	idRelease, _, acquired, err = r.acquireLock(ctx, r.idLockKey(id))
-	if err != nil {
-		return false, err
+	var cur storedSession
+	if b, ok := r.store.(Batcher); ok {
+		// #357 续：重抢 ID 锁与复读主键一次 Batch（此前 2 次往返）。
+		token, terr := newLockToken()
+		if terr != nil {
+			return false, terr
+		}
+		res, berr := b.Batch(ctx, []BatchOp{
+			{Kind: BatchSetNX, Key: r.idLockKey(id), Value: token, TTL: sessionOpLockTTL},
+			{Kind: BatchGet, Key: r.idKey(id)},
+		})
+		if berr != nil {
+			return false, bizerrors.Wrapf(berr, "authz: 获取会话操作锁失败")
+		}
+		if lerr := batchLenErr(2, len(res)); lerr != nil {
+			return false, lerr
+		}
+		if !res[0].OK {
+			// 拉黑已完整落地（上方双路 Revoke 全部成功），但登记项仍存活未删。
+			// 返回显式哨兵（#236）：调用方必须能区分「本就不在」与「已拉黑但
+			// 下线未完成」——后者可重试，按 (false,nil) 处理会让会话幽灵态
+			// （管理端枚举得到、refresh 却不可用）静默残留。
+			return false, ErrKickContended
+		}
+		idRelease = func() { r.releaseLock(ctx, r.idLockKey(id), token) }
+		defer idRelease()
+		if !res[1].OK {
+			return false, nil
+		}
+		if derr := json.Unmarshal([]byte(res[1].Value), &cur); derr != nil {
+			return false, bizerrors.Wrapf(derr, "authz: 会话 %q 数据损坏", id)
+		}
+	} else {
+		var acquired bool
+		var err error
+		idRelease, _, acquired, err = r.acquireLock(ctx, r.idLockKey(id))
+		if err != nil {
+			return false, err
+		}
+		if !acquired {
+			// 拉黑已完整落地（上方双路 Revoke 全部成功），但登记项仍存活未删。
+			// 返回显式哨兵（#236）：见上方 Batcher 路径同一段说明。
+			return false, ErrKickContended
+		}
+		defer idRelease()
+		var curLive bool
+		cur, curLive, err = r.getSession(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if !curLive {
+			return false, nil
+		}
 	}
-	if !acquired {
-		// 拉黑已完整落地（上方双路 Revoke 全部成功），但登记项仍存活未删。
-		// 返回显式哨兵（#236）：调用方必须能区分「本就不在」与「已拉黑但
-		// 下线未完成」——后者可重试，按 (false,nil) 处理会让会话幽灵态
-		// （管理端枚举得到、refresh 却不可用）静默残留。
-		return false, ErrKickContended
-	}
-	defer idRelease()
-	cur, live, err := r.getSession(ctx, id)
-	if err != nil {
-		return false, err
-	}
-	if !live || cur.Generation != stored.Generation {
+	if cur.Generation != stored.Generation {
 		return false, nil
 	}
 	deleted, err := r.store.Del(ctx, r.idKey(id))
@@ -456,6 +521,40 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 	}
 	r.cleanupIndexes(ctx, stored)
 	return true, nil
+}
+
+// revokeSessionHashes 写 session 双 hash 的 token 级撤销（与 Revoker.Revoke 同
+// 语义）。Revoker 实现可选能力面 BatchRevoker 时一次往返收口（此前 2 次）；
+// 未实现时逐枚回退（错误按 access/refresh 分路聚合，与既有文案一致）。
+func (r *StoreRegistry) revokeSessionHashes(ctx context.Context, s *Session, remaining time.Duration) error {
+	if s.AccessHash == "" && s.RefreshHash == "" {
+		return nil
+	}
+	if br, ok := r.rev.(BatchRevoker); ok {
+		hashes := make([]string, 0, 2)
+		if s.AccessHash != "" {
+			hashes = append(hashes, s.AccessHash)
+		}
+		if s.RefreshHash != "" {
+			hashes = append(hashes, s.RefreshHash)
+		}
+		if err := br.RevokeBatch(ctx, hashes, remaining); err != nil {
+			return bizerrors.Wrapf(err, "批量拉黑 access/refresh")
+		}
+		return nil
+	}
+	var errs []error
+	if s.AccessHash != "" {
+		if err := r.rev.Revoke(ctx, s.AccessHash, remaining); err != nil {
+			errs = append(errs, bizerrors.Wrapf(err, "拉黑 access"))
+		}
+	}
+	if s.RefreshHash != "" {
+		if err := r.rev.Revoke(ctx, s.RefreshHash, remaining); err != nil {
+			errs = append(errs, bizerrors.Wrapf(err, "拉黑 refresh"))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Delete 仅删除登记与索引（不拉黑，契约见 SessionRegistry）。
@@ -620,10 +719,52 @@ func (r *StoreRegistry) mountJTIs(ctx context.Context, s Session, gen string, tt
 	if err != nil {
 		return bizerrors.Wrapf(err, "authz: jti 索引序列化失败")
 	}
+	jtis := make([]string, 0, 2)
 	for _, jti := range []string{s.RefreshJTI, s.AccessJTI} {
-		if jti == "" {
-			continue
+		if jti != "" {
+			jtis = append(jtis, jti)
 		}
+	}
+	if len(jtis) == 0 {
+		return nil
+	}
+	if b, ok := r.store.(Batcher); ok && len(jtis) > 1 {
+		// #357 续：两枚 jti 的 SetNX 互不依赖，一次 Batch 收口（此前 2 次往返）；
+		// 任一被占用时回退逐枚 mountIndexUnique 走占用判定/残留清理慢路径。
+		ops := make([]BatchOp, len(jtis))
+		for i, jti := range jtis {
+			ops[i] = BatchOp{Kind: BatchSetNX, Key: r.jtiKey(jti), Value: value, TTL: ttl}
+		}
+		res, berr := b.Batch(ctx, ops)
+		if berr != nil {
+			return bizerrors.Wrapf(berr, "authz: 挂载 jti 索引失败")
+		}
+		if lerr := batchLenErr(len(ops), len(res)); lerr != nil {
+			return lerr
+		}
+		allOK := true
+		for i := range jtis {
+			if !res[i].OK {
+				allOK = false
+			}
+		}
+		if allOK {
+			return nil
+		}
+		for i, jti := range jtis {
+			if res[i].OK {
+				continue
+			}
+			if err := r.mountIndexUnique(ctx, "jti", r.jtiKey(jti), value, ttl,
+				func(cur indexMount) error {
+					return bizerrors.Newf("authz: jti %q 已挂在会话 %q 上——jti 必须全局唯一（签发面重复 jti 是严重缺陷）", jti, cur.ID)
+				}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, jti := range jtis {
 		if err := r.mountIndexUnique(ctx, "jti", r.jtiKey(jti), value, ttl,
 			func(cur indexMount) error {
 				return bizerrors.Newf("authz: jti %q 已挂在会话 %q 上——jti 必须全局唯一（签发面重复 jti 是严重缺陷）", jti, cur.ID)
@@ -644,9 +785,47 @@ func (r *StoreRegistry) cleanupIndexes(ctx context.Context, stored storedSession
 	if stored.Session.RefreshHash != "" {
 		r.cleanupRefreshIndex(rctx, stored)
 	}
+	if b, ok := r.store.(Batcher); ok {
+		r.cleanupIndexesBatch(rctx, b, stored)
+		return
+	}
 	r.removeRegistrationIndexes(rctx, stored.Session)
 	for _, err := range r.cleanupJTIIndexes(rctx, stored) {
 		log.CtxWarn(rctx, "下线后清理 jti 索引失败", "session_id", stored.Session.ID, logx.ErrKey, err)
+	}
+}
+
+// cleanupIndexesBatch 把用户/全量索引的 SRem 与两枚 jti 的 DelIfEqual 收口为
+// 一次 Batch（#357 续：此前 2 次）。比较删除的原子性与逐项 Batch 路径一致。
+func (r *StoreRegistry) cleanupIndexesBatch(ctx context.Context, b Batcher, stored storedSession) {
+	ops := make([]BatchOp, 0, 4)
+	ops = append(ops,
+		BatchOp{Kind: BatchSRem, Key: r.userKey(stored.Session.UserID), Member: stored.Session.ID},
+		BatchOp{Kind: BatchSRem, Key: r.allKey(), Member: stored.Session.ID},
+	)
+	jtis := make([]string, 0, 2)
+	for _, jti := range []string{stored.Session.RefreshJTI, stored.Session.AccessJTI} {
+		if jti != "" {
+			jtis = append(jtis, jti)
+		}
+	}
+	if len(jtis) > 0 {
+		expected, err := encodeMount(indexMount{ID: stored.Session.ID, Generation: stored.Generation})
+		if err != nil {
+			log.CtxWarn(ctx, "下线后序列化 jti 索引期望值失败", "session_id", stored.Session.ID, logx.ErrKey, err)
+		} else {
+			for _, jti := range jtis {
+				ops = append(ops, BatchOp{Kind: BatchDelIfEqual, Key: r.jtiKey(jti), Value: expected})
+			}
+		}
+	}
+	res, err := b.Batch(ctx, ops)
+	if err != nil {
+		log.CtxWarn(ctx, "下线后批量清理用户/全量/jti 索引失败", "session_id", stored.Session.ID, logx.ErrKey, err)
+		return
+	}
+	if err := batchLenErr(len(ops), len(res)); err != nil {
+		log.CtxWarn(ctx, "下线后批量清理索引结果违约", "session_id", stored.Session.ID, logx.ErrKey, err)
 	}
 }
 
