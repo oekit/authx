@@ -199,10 +199,10 @@ func newBatchTestSession(id string) Session {
 	}
 }
 
-// TestStoreRegistryBatcherRegisterRoundtrips #357：Register 的两个 SAdd（用户
-// 索引/全量索引）互不依赖，store 实现 Batcher 时收口为 1 次批量（往返 10→9）；
-// 非 Batcher 路径两把锁的释放走 Get+比对+Del 降级（比旧无条件 Del 多 2 次
-// 往返，12），Batcher 路径锁释放各 1 个比较删除批（共 3 批 4 op）。
+// TestStoreRegistryBatcherRegisterRoundtrips #357：Register 的独立原语组在 store
+// 实现 Batcher 时收口——双 SAdd 1 批 + 两枚 jti 的 SetNX 1 批 + 两把锁的比较
+// 删除各 1 批（共 4 批 6 op，往返 12→8）；非 Batcher 路径两把锁的释放走
+// Get+比对+Del 降级（12 往返）。
 func TestStoreRegistryBatcherRegisterRoundtrips(t *testing.T) {
 	ctx := context.Background()
 
@@ -228,11 +228,11 @@ func TestStoreRegistryBatcherRegisterRoundtrips(t *testing.T) {
 		t.Fatal(err)
 	}
 	rt, batches, ops := bc.batchSnapshot()
-	if rt != 9 {
-		t.Fatalf("批量 Register 往返 = %d, want 9（10→9）", rt)
+	if rt != 8 {
+		t.Fatalf("批量 Register 往返 = %d, want 8（12→8）", rt)
 	}
-	if batches != 3 || ops != 4 {
-		t.Fatalf("批量 Register 批次数/操作数 = (%d,%d), want (3,4)（SAdd 批 + 两把锁的比较删除各 1 批）", batches, ops)
+	if batches != 4 || ops != 6 {
+		t.Fatalf("批量 Register 批次数/操作数 = (%d,%d), want (4,6)（双 jti SetNX 批 + 双 SAdd 批 + 两把锁的比较删除各 1 批）", batches, ops)
 	}
 	// 行为等价：主键/两族索引/用户与全量索引均可读。
 	got, err := regBatch.GetByID(ctx, "batch-sess")
@@ -249,11 +249,10 @@ func TestStoreRegistryBatcherRegisterRoundtrips(t *testing.T) {
 	}
 }
 
-// TestStoreRegistryBatcherKickRoundtrips #357：Kick 的独立原语组（Get+TTL、
-// refresh 比较删除+锁释放、双 SRem、双 jti 比较删除）在 Batcher 下各收口为
-// 一次往返；锁释放改为 owner token 比较删除后，Batcher 下为 6 批 10 op
-// （往返仍 11），回退路径三把锁走 Get+比对+Del 降级（往返 21）。终态与
-// 回退路径一致。
+// TestStoreRegistryBatcherKickRoundtrips #357（续）：Kick 的独立原语组在
+// Batcher 下收口——抢锁+读快照+TTL、重抢锁+复读主键、双 SRem+双 jti 比较删除
+// 各并为 1 批（共 6 批 13 op，往返 21→8）；回退路径三把锁走 Get+比对+Del 降级
+// （往返 21）。终态与回退路径一致。
 func TestStoreRegistryBatcherKickRoundtrips(t *testing.T) {
 	ctx := context.Background()
 	for _, useBatch := range []bool{false, true} {
@@ -292,11 +291,11 @@ func TestStoreRegistryBatcherKickRoundtrips(t *testing.T) {
 			var rt, batches, ops int
 			if useBatch {
 				rt, batches, ops = bc.batchSnapshot()
-				if rt != 11 {
-					t.Fatalf("批量 Kick store 往返 = %d, want 11（18→11）", rt)
+				if rt != 8 {
+					t.Fatalf("批量 Kick store 往返 = %d, want 8（21→8）", rt)
 				}
-				if batches != 6 || ops != 10 {
-					t.Fatalf("批量 Kick 批次数/操作数 = (%d,%d), want (6,10)（含两把 ID 锁各一次比较删除批）", batches, ops)
+				if batches != 6 || ops != 13 {
+					t.Fatalf("批量 Kick 批次数/操作数 = (%d,%d), want (6,13)", batches, ops)
 				}
 			} else {
 				rt, _, _ = rc.snapshot()
@@ -419,5 +418,117 @@ func TestStoreRegistryBatcherErrorPropagation(t *testing.T) {
 	}
 	if err := reg.Register(ctx, newBatchTestSession("fail-reg"), time.Hour); err == nil || !errors.Is(err, boom) {
 		t.Fatalf("Register 批量错误应包装透传: %v", err)
+	}
+}
+
+// countingBatchRevoker 记录 BatchRevoker 能力面的调用（会话双 hash 撤销收口）。
+type countingBatchRevoker struct {
+	*MemRevoker
+	batches int
+	hashes  []string
+	fail    error
+}
+
+func (c *countingBatchRevoker) RevokeBatch(ctx context.Context, hashes []string, remaining time.Duration) error {
+	c.batches++
+	c.hashes = append([]string(nil), hashes...)
+	if c.fail != nil {
+		return c.fail
+	}
+	return c.MemRevoker.RevokeBatch(ctx, hashes, remaining)
+}
+
+// TestStoreRegistryKickBatchRevoker #357 续：Revoker 实现可选能力面 BatchRevoker 时
+// Kick 的双 hash 拉黑收口为一次 RevokeBatch（此前 2 次 Revoke）。单 hash 会话只传
+// 非空的那枚；批量拉黑失败 ⇒ (false, err) 且登记保留可重试（与逐枚路径同语义）。
+func TestStoreRegistryKickBatchRevoker(t *testing.T) {
+	ctx := context.Background()
+	rev := &countingBatchRevoker{MemRevoker: NewMemRevoker()}
+	reg, err := NewStoreRegistry(rev, NewMemSessionStore())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := newBatchTestSession("sess-rb")
+	if err := reg.Register(ctx, sess, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	kicked, err := reg.Kick(ctx, sess.ID)
+	if err != nil || !kicked {
+		t.Fatalf("Kick = (%v, %v), want (true, nil)", kicked, err)
+	}
+	if rev.batches != 1 {
+		t.Fatalf("RevokeBatch 调用次数 = %d, want 1（双 hash 一次往返）", rev.batches)
+	}
+	if len(rev.hashes) != 2 || rev.hashes[0] != sess.AccessHash || rev.hashes[1] != sess.RefreshHash {
+		t.Fatalf("RevokeBatch hashes = %v, want [%s %s]", rev.hashes, sess.AccessHash, sess.RefreshHash)
+	}
+	for _, h := range []string{sess.AccessHash, sess.RefreshHash} {
+		if ok, err := rev.Revoked(ctx, h); err != nil || !ok {
+			t.Fatalf("hash %s 未拉黑: (%v, %v)", h, ok, err)
+		}
+	}
+
+	// 单 hash 会话：只传非空的一枚。
+	rev.hashes = nil
+	single := newBatchTestSession("sess-rb2")
+	single.AccessHash = ""
+	single.RefreshJTI = ""
+	single.AccessJTI = ""
+	if err := reg.Register(ctx, single, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if kicked, err := reg.Kick(ctx, single.ID); err != nil || !kicked {
+		t.Fatalf("单 hash Kick = (%v, %v), want (true, nil)", kicked, err)
+	}
+	if len(rev.hashes) != 1 || rev.hashes[0] != single.RefreshHash {
+		t.Fatalf("单 hash RevokeBatch hashes = %v, want [%s]", rev.hashes, single.RefreshHash)
+	}
+
+	// 批量拉黑失败：登记保留可重试。
+	fail := newBatchTestSession("sess-rb-fail")
+	if err := reg.Register(ctx, fail, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	rev.fail = errors.New("boom-batch-revoke")
+	if kicked, err := reg.Kick(ctx, fail.ID); err == nil || kicked {
+		t.Fatalf("拉黑失败时 Kick = (%v, %v), want (false, err)", kicked, err)
+	}
+	if _, err := reg.GetByRefreshHash(ctx, fail.RefreshHash); err != nil {
+		t.Fatalf("拉黑失败后登记必须保留: %v", err)
+	}
+	rev.fail = nil
+	if kicked, err := reg.Kick(ctx, fail.ID); err != nil || !kicked {
+		t.Fatalf("重试 Kick = (%v, %v), want (true, nil)", kicked, err)
+	}
+}
+
+// TestStoreRegistryRegisterJTIBatchConflict #357 续：两枚 jti 合并 SetNX 后若
+// 有一枚被占用，回退逐枚 mountIndexUnique 仍给出占用判定（错误文案点名占用者），
+// 且整次登记走回滚（主键与另一枚 jti 索引不残留）。
+func TestStoreRegistryRegisterJTIBatchConflict(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemSessionStore()
+	reg, err := NewStoreRegistry(NewMemRevoker(), store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := newBatchTestSession("sess-j1")
+	if err := reg.Register(ctx, first, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	second := newBatchTestSession("sess-j2")
+	second.AccessJTI = first.AccessJTI // 冲突：access jti 已被占用
+	if err := reg.Register(ctx, second, time.Hour); err == nil || !strings.Contains(err.Error(), "已挂在会话") {
+		t.Fatalf("jti 冲突 Register err = %v, want 含「已挂在会话」", err)
+	}
+	if _, err := reg.GetByID(ctx, second.ID); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("冲突登记必须回滚主键: err = %v", err)
+	}
+	if _, err := reg.GetByJTI(ctx, second.RefreshJTI); !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("冲突登记必须回滚另一枚 jti 索引: err = %v", err)
+	}
+	got, err := reg.GetByID(ctx, first.ID)
+	if err != nil || got.ID != first.ID {
+		t.Fatalf("既有会话不得被冲突登记波及: (%+v, %v)", got, err)
 	}
 }

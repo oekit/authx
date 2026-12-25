@@ -29,9 +29,11 @@
 //
 // 可选批量能力面（#357）：SessionStore 实现方按需追加
 // MGetter（MGet 批量读，#291）与 Batcher（Batch(context, []BatchOp) 批量原语，
-// 含原子比较删除 DelIfEqual）。StoreRegistry 在 store 实现对应能力时把互不依赖
-// 的连续原语组收口为一次往返（Register 双 SAdd；Kick 的 Get+TTL、refresh 索引
-// 比较删除+锁释放、双 SRem、双 jti 比较删除），未实现时逐条回退、行为零差异。
+// 含原子比较删除 DelIfEqual）；Revoker 实现方可选追加 BatchRevoker（多枚摘要
+// 同 TTL 一次拉黑）。StoreRegistry 在实现对应能力时把互不依赖的原语组收口为
+// 一次往返：Register 双 SAdd + 双 jti SetNX；Kick 抢锁+读快照+TTL、重抢锁+复读
+// 主键、refresh 索引比较删除+锁释放、双 SRem + 双 jti 比较删除、双 hash 拉黑；
+// 未实现时逐条回退、行为零差异。
 //
 // 撤销语义两层：
 //

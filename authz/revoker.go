@@ -66,6 +66,17 @@ type Revoker interface {
 	RevokedUser(ctx context.Context, userID string, iat time.Time) (bool, error)
 }
 
+// BatchRevoker 是 Revoker 的可选批量能力面（性能扩展面，对齐 SessionStore 的
+// Batcher）：一次往返把多枚摘要写入 token 级撤销黑名单（同一剩余寿命）。
+//
+// 契约：与逐枚 Revoke 等价——全部落地或返回 error（不得部分成功静默）；
+// hashes 为空 ⇒ no-op；remaining 必须为正（同 Revoke 的零值纪律）。未实现时
+// StoreRegistry.Kick 逐枚回退，行为零差异。
+type BatchRevoker interface {
+	// RevokeBatch 以 TTL=remaining 拉黑 hashes 中的每一枚摘要（键须出自 TokenHash）。
+	RevokeBatch(ctx context.Context, hashes []string, remaining time.Duration) error
+}
+
 // RevokeToken 以原始令牌串登记撤销（Revoker.Revoke 的薄助手：内部经
 // TokenHash 落到键空间）。remaining 语义同 Revoker.Revoke。
 func RevokeToken(ctx context.Context, r Revoker, token string, remaining time.Duration) error {
@@ -142,6 +153,18 @@ func (m *MemRevoker) Revoke(ctx context.Context, hash string, remaining time.Dur
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.hashes.set(hash, struct{}{}, m.now().Add(remaining))
+	return nil
+}
+
+// RevokeBatch 实现可选能力面 BatchRevoker（内存参考实现）：逐枚记入内存黑名单。
+// 任一枚失败（空 hash/非正 TTL）即中止并上抛，此前已记入的条目保留——与逐枚
+// 调用的可观测终态一致（内存实现无往返概念）。
+func (m *MemRevoker) RevokeBatch(ctx context.Context, hashes []string, remaining time.Duration) error {
+	for _, h := range hashes {
+		if err := m.Revoke(ctx, h, remaining); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
