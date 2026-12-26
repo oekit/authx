@@ -28,10 +28,12 @@
 // 受最小刷新间隔限流（缺省 30s，WithMinRefreshInterval 可调），限流窗口内
 // 不重复打 IdP；缓存过期触发的刷新同受该限流约束，窗口内直接走 stale-if-error。
 //
-// JWK 解析（RFC 7517）：只取 kty=RSA 的条目；kid 为空的 RSA 条目按不可选钥
-// 跳过；重复 kid 后者覆盖前者。n/e 按 base64url（无 padding）解码（容忍
-// 尾部 '='），kty != RSA 的条目（EC/oct 等）跳过。整个 JWKS 解析后没有任何
-// 可用 RSA 密钥视同拉取失败（半残/空响应不替换旧缓存）。
+// JWK 解析（RFC 7517）：只取 kty=RSA 的条目；kid 为空或 n/e 畸形无法解码
+// 的 RSA 条目跳过（后者记警告日志——单条坏条目不得毒化整份 JWKS，RFC 7517
+// §5.1 不要求各条目都合法，真实 IdP 轮换可能残留坏条目，#384）；重复 kid
+// 后者覆盖前者。n/e 按 base64url（无 padding）解码（容忍尾部 '='），
+// kty != RSA 的条目（EC/oct 等）跳过。整个 JWKS 解析后没有任何可用 RSA 密钥
+// 才视同拉取失败（半残/空响应不替换旧缓存）。
 //
 // 生命周期: Experimental
 package jwks
@@ -51,8 +53,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oekit/logx"
 	bizerrors "github.com/oekit/pkg/errors"
 )
+
+// log 是本包的懒解析日志器（SDK/基础包规范：Delegating，禁止 Default()）。
+var log = logx.Delegating("authx/jwt/jwks")
 
 // ErrUnknownKeyID 表示 JWKS（含限流刷新后的最新快照）中不存在该 kid。
 // 与 jwt 的错误链纪律一致：ResolveKey 的错误会被 Parse 包进 ErrInvalidToken
@@ -333,7 +339,12 @@ func (v *JWKSVerifier) fetch() (map[string]*rsa.PublicKey, error) {
 		}
 		pub, err := decodeRSAPublicKey(k.N, k.E)
 		if err != nil {
-			return nil, bizerrors.Wrapf(ErrFetchFailed, "解析 JWK（kid=%q）失败", k.Kid)
+			// 单条畸形 JWK 不得毒化整份 JWKS（#384）：跳过并记日志。此前整体
+			// 返回错误会让并存的可用密钥一并不可用（首次接入全量 fail-closed、
+			// 有缓存时轮换新 kid 永远进不了缓存）；全部条目都不可用才在下方
+			// 视同拉取失败。
+			log.CtxWarn(ctx, "JWKS 条目解析失败，已跳过", "kid", k.Kid, logx.ErrKey, err)
+			continue
 		}
 		keys[k.Kid] = pub
 	}
