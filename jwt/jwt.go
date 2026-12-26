@@ -394,7 +394,9 @@ func WithSymmetricKeyIDResolver(resolve func(kid string) ([]byte, error)) ParseO
 // 已注册声明（iss/sub/aud/jti/exp/iat/nbf）收进 RegisteredClaims；其余进 Extra。
 // iss/sub/jti 存在但非字符串时拒绝（#67）：RFC 7519 §4.1.1/§4.1.2 要求 iss/sub
 // MUST be a String，类型异常即规格违规令牌，fail-closed 而非静默归零放行
-// （golang-jwt 上游 MapClaims.GetSubject 对类型异常同样返回错误）；声明缺失
+// （golang-jwt 上游 MapClaims.GetSubject 对类型异常同样返回错误）；aud 同口径
+// （#383）：必须是 string 或 array of string（RFC 7519 §4.1.3），数组含非
+// string 元素或整体非 string/数组形态一律拒绝，不再静默丢元素/归零。声明缺失
 // 维持零值不报错（exp 除外，见上）——缺失声明的令牌按消费方自身的校验责任走。
 func Parse(token string, pub *rsa.PublicKey, opts ...ParseOption) (*Claims, error) {
 	o := &parseOptions{leeway: defaultLeeway}
@@ -525,17 +527,27 @@ func claimsFromMap(mc gojwt.MapClaims) (*Claims, error) {
 		NotBefore: mapTime(mc, "nbf"),
 	}
 	if aud, ok := mc["aud"]; ok {
-		if s, ok := aud.(string); ok {
-			out.Audience = gojwt.ClaimStrings{s}
-		} else {
-			out.Audience = gojwt.ClaimStrings{}
-			if arr, ok := aud.([]any); ok {
-				for _, a := range arr {
-					if s, ok := a.(string); ok {
-						out.Audience = append(out.Audience, s)
-					}
+		// aud 与 iss/sub/jti 同口径 fail-closed（#383）：RFC 7519 §4.1.3 要求
+		// aud 必须是 string 或 array of string。类型异常的 aud（数组含非 string
+		// 元素、map、数值、null 等）一律拒绝——此前静默丢元素/归零成空切片，
+		// 库层悄悄改写声明内容，消费方按 Audience 做受众分流时看不到异常。
+		switch v := aud.(type) {
+		case string:
+			out.Audience = gojwt.ClaimStrings{v}
+		case []any:
+			auds := make(gojwt.ClaimStrings, 0, len(v))
+			for _, a := range v {
+				s, ok := a.(string)
+				if !ok {
+					return nil, fmt.Errorf("%w: %w", ErrInvalidToken, bizerrors.Newf("声明 aud 类型异常: []interface {} 含非字符串元素 %T", a))
 				}
+				auds = append(auds, s)
 			}
+			out.Audience = auds
+		case []string:
+			out.Audience = append(gojwt.ClaimStrings(nil), v...)
+		default:
+			return nil, fmt.Errorf("%w: %w", ErrInvalidToken, bizerrors.Newf("声明 aud 类型异常: %T", aud))
 		}
 	}
 	for k, v := range mc {
