@@ -686,10 +686,13 @@ func (r *StoreRegistry) mountIndexUnique(ctx context.Context, what, key, value s
 			if live && stored.Generation == cur.Generation {
 				return onOccupied(cur)
 			}
-		}
-		// 已过期会话或旧代次残留：清残后重试。
-		if _, err := r.store.Del(ctx, key); err != nil {
-			return bizerrors.Wrapf(err, "authz: 清理过期 %s 索引失败", what)
+			// 已过期会话或旧代次残留：仅当索引值仍等于刚才读到的 raw 时原子
+			// 比较删除（#380）。无条件 Del 会误删并发 Register 在「Get→Del」窗
+			// 口里刚挂上的新值，让两个活会话共用同一 jti 索引；比较删除失败
+			// 说明值已被他人改写，交由下一轮 SetNX/占用判定收口。
+			if _, err := r.delIfEqual(ctx, key, raw); err != nil {
+				return bizerrors.Wrapf(err, "authz: 清理过期 %s 索引失败", what)
+			}
 		}
 	}
 	return bizerrors.Newf("authz: %s 索引挂载竞争失败，请重试", what)
@@ -1138,6 +1141,34 @@ func newLockToken() (string, error) {
 		return "", bizerrors.Wrapf(err, "authz: 生成会话操作锁 token 失败")
 	}
 	return token, nil
+}
+
+// delIfEqual 原子比较删除字符串键（仅当当前值等于 expect 时删除并返回 true）：
+// Batcher 走 BatchDelIfEqual、非批量可选能力走 DelIfEqual，均未实现时降级
+// Get+比对+Del（尽力而为，无跨实例原子性保证）。mountIndexUnique 清残专用
+// （#380）：不能用无条件 Del——并发 Register 可能在读旧值与删除之间写入新值。
+func (r *StoreRegistry) delIfEqual(ctx context.Context, key, expect string) (bool, error) {
+	if b, ok := r.store.(Batcher); ok {
+		res, err := b.Batch(ctx, []BatchOp{{Kind: BatchDelIfEqual, Key: key, Value: expect}})
+		if err != nil {
+			return false, err
+		}
+		if err := batchLenErr(1, len(res)); err != nil {
+			return false, err
+		}
+		return res[0].OK, nil
+	}
+	if d, ok := r.store.(delIfEqualStore); ok {
+		return d.DelIfEqual(ctx, key, expect)
+	}
+	raw, ok, err := r.store.Get(ctx, key)
+	if err != nil {
+		return false, err
+	}
+	if !ok || raw != expect {
+		return false, nil
+	}
+	return r.store.Del(ctx, key)
 }
 
 // releaseLock 尽力释放操作锁（调用方上下文可能已取消，用脱离取消的短超时
