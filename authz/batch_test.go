@@ -405,6 +405,16 @@ func TestStoreRegistryBatcherLengthMismatch(t *testing.T) {
 		if _, gerr := reg.GetByID(ctx, sess.ID); gerr != nil {
 			t.Fatalf("违约后会话不应被删除: %v", gerr)
 		}
+		// 长度违约批的 BatchSetNX 可能已生效：ID 锁必须已被 compare-and-delete
+		// 兜底释放，不得留给后续 Register/Kick 一个 30s 的伪竞争窗口（#381）。
+		if v, ok, gerr := base.Get(ctx, reg.idLockKey(sess.ID)); gerr != nil || ok {
+			t.Fatalf("长度违约批后 ID 锁残留: value=%q ok=%v err=%v", v, ok, gerr)
+		}
+		// 清除违约后同一会话的 Kick 可正常进入并完成。
+		st.shortBy = 0
+		if kicked, kerr := reg.Kick(ctx, sess.ID); kerr != nil || !kicked {
+			t.Fatalf("违约清除后 Kick = (%v, %v), want (true, nil)", kicked, kerr)
+		}
 	})
 }
 
