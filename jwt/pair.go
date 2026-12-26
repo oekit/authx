@@ -151,7 +151,12 @@ func requirePositiveTTLs(caller string, ttlAccess, ttlRefresh time.Duration) err
 // 忽略）。典型用途：RFC 9068 §2.1 的 WithTypHeader("at+jwt")——typ 形态标记
 // 只属于 access；refresh 不是 RFC 9068 令牌，带 typ 反而是形态谎报。子选项
 // 排在共享选项之后生效（同键 last-wins）；仅在 Manager 成对签发（IssuePair/
-// IssuePairWithJTI）解释，plain Sign 忽略。空参为 no-op。
+// IssuePairWithJTI）与 RefreshWithSignOptions 解释，plain Sign 与 Refresh
+// 忽略。空参为 no-op。
+//
+// 轮换注意（#382）：access-only 的 typ 只落在 access 上，旧 refresh 的
+// header 本就没有 typ，Manager.Refresh 无从继承——需要轮换后仍保持
+// access-only 形态（RFC 9068）请走 RefreshWithSignOptions 重注入本选项。
 func WithAccessOnly(opts ...SignOption) SignOption {
 	return func(o *signOptions) { o.accessOnly = append(o.accessOnly, opts...) }
 }
@@ -249,12 +254,41 @@ func (m *Manager) ParseTyped(kind TokenKind, token string, opts ...ParseOption) 
 // 时序：新对签发成功之后才触发。轮换语义本身是无状态的——旧 refresh 的作废
 // 依赖平台层在钩子里记录 jti 并在后续 ParseTyped 通路外拒绝（库不维护黑名单，
 // #97：有状态撤销是平台层的薄配置职责）。
+//
+// access-only 形态（#382）：typ 继承只覆盖旧 refresh header 上已有的 typ（共享
+// 通道形态）。经 WithAccessOnly(WithTypHeader("at+jwt")) 签发的 RFC 9068 规范
+// 形态下旧 refresh 不带 typ，本方法无从得知轮换产物需要什么 typ，轮换后新
+// access 将不带 typ。需要 keep access-only 形态请改用 RefreshWithSignOptions
+// 重注入签发选项（auth.Flow 路径自行重注入，不受影响）。
 func (m *Manager) Refresh(refreshToken string, ttlAccess, ttlRefresh time.Duration, onRotate func(old *Claims), opts ...ParseOption) (access, refresh string, err error) {
 	// ttl 正性校验单源（requirePositiveTTLs，#226 收敛；#65 纪律）。
 	if err := requirePositiveTTLs("Refresh", ttlAccess, ttlRefresh); err != nil {
 		return "", "", err
 	}
-	old, err := m.ParseTyped(TokenRefresh, refreshToken, opts...)
+	return m.refresh(refreshToken, ttlAccess, ttlRefresh, onRotate, opts, nil)
+}
+
+// RefreshWithSignOptions 同 Refresh（旧 refresh 校验语义、继承面与 onRotate
+// 时序完全一致），额外接受 signOpts 作为轮换产物的签发选项（#382）。
+//
+// 存在理由：Manager 零内部可变状态且旧 refresh 不携带 access-only 形态标记
+// （WithAccessOnly(WithTypHeader("at+jwt")) 的 typ 只落在 access 上，#330 的
+// typ 继承因此对规范 RFC 9068 形态失效），调用方需要显式重注入才能让轮换后的
+// access 保持 at+jwt。signOpts 排在继承项之后（同键 last-wins），并解释
+// WithAccessOnly/WithRefreshOnly 分型通道（口径与 IssuePairWithJTI 相同）；
+// subject/ttl 仍由位置参数拍板、token_type 由库层重新盖章、jti 重新生成。
+// parseOpts 为 nil 等价于不传 ParseOption。
+func (m *Manager) RefreshWithSignOptions(refreshToken string, ttlAccess, ttlRefresh time.Duration, onRotate func(old *Claims), parseOpts []ParseOption, signOpts ...SignOption) (access, refresh string, err error) {
+	if err := requirePositiveTTLs("RefreshWithSignOptions", ttlAccess, ttlRefresh); err != nil {
+		return "", "", err
+	}
+	return m.refresh(refreshToken, ttlAccess, ttlRefresh, onRotate, parseOpts, signOpts)
+}
+
+// refresh 是 Refresh/RefreshWithSignOptions 的共同实现（ttl 正性校验由公开
+// 入口先行执行；signOpts 为轮换产物的显式签发选项，#382）。
+func (m *Manager) refresh(refreshToken string, ttlAccess, ttlRefresh time.Duration, onRotate func(old *Claims), parseOpts []ParseOption, signOpts []SignOption) (access, refresh string, err error) {
+	old, err := m.ParseTyped(TokenRefresh, refreshToken, parseOpts...)
 	if err != nil {
 		return "", "", err
 	}
@@ -264,7 +298,7 @@ func (m *Manager) Refresh(refreshToken string, ttlAccess, ttlRefresh time.Durati
 	// WithAudience（#66）fail-closed 校验会把丢 aud 的新令牌全部拒掉，轮换即
 	// 断流。nbf 不随轮换继承——exp/iat 既已按轮换时刻重新计算，生效窗口整体
 	// 重开，新令牌自签发时刻起生效。
-	base := make([]SignOption, 0, len(old.Extra)+5)
+	base := make([]SignOption, 0, len(old.Extra)+5+len(signOpts))
 	if old.Issuer != "" {
 		base = append(base, WithIssuer(old.Issuer))
 	}
@@ -297,11 +331,28 @@ func (m *Manager) Refresh(refreshToken string, ttlAccess, ttlRefresh time.Durati
 		}
 		base = append(base, WithClaim(k, v))
 	}
-	access, _, err = m.issueTyped(TokenAccess, old.Subject, ttlAccess, base)
+	// 轮换产物的显式签发选项（#382）：排在继承项之后（同键 last-wins），并按
+	// 与 IssuePairWithJTI 相同的口径展开 WithAccessOnly/WithRefreshOnly 分型
+	// 通道——access-only typ 等形态标记不在旧 refresh header 上，无法继承，
+	// 只能由调用方经 RefreshWithSignOptions 重注入。
+	all := append(base, signOpts...)
+	probe := &signOptions{claims: map[string]any{}}
+	for _, o := range all {
+		o(probe)
+	}
+	accessOpts := all
+	if len(probe.accessOnly) > 0 {
+		accessOpts = append(slices.Clone(all), probe.accessOnly...)
+	}
+	refreshOpts := all
+	if len(probe.refreshOnly) > 0 {
+		refreshOpts = append(slices.Clone(all), probe.refreshOnly...)
+	}
+	access, _, err = m.issueTyped(TokenAccess, old.Subject, ttlAccess, accessOpts)
 	if err != nil {
 		return "", "", err
 	}
-	refresh, _, err = m.issueTyped(TokenRefresh, old.Subject, ttlRefresh, base)
+	refresh, _, err = m.issueTyped(TokenRefresh, old.Subject, ttlRefresh, refreshOpts)
 	if err != nil {
 		return "", "", err
 	}
