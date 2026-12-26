@@ -406,9 +406,15 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 			{Kind: BatchTTL, Key: r.idKey(id)},
 		})
 		if berr != nil {
+			// Batcher 契约允许失败批次的前置操作已生效（#379/#381）：BatchSetNX
+			// 可能已写入本轮 token，必须按 token compare-and-delete 兜底释放，
+			// 否则 30s 的会话操作锁遗留会把后续 Register/Kick 误挡成竞争。
+			r.releaseLock(ctx, r.idLockKey(id), token)
 			return false, bizerrors.Wrapf(berr, "authz: 获取会话操作锁失败")
 		}
 		if lerr := batchLenErr(3, len(res)); lerr != nil {
+			// 结果长度违约时同样无法确认 SetNX 未落地：按同一 token 兜底释放（#381）。
+			r.releaseLock(ctx, r.idLockKey(id), token)
 			return false, lerr
 		}
 		if !res[0].OK {
@@ -467,9 +473,13 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 			{Kind: BatchGet, Key: r.idKey(id)},
 		})
 		if berr != nil {
+			// 与首段同源（#379/#381）：重锁批的 SetNX 可能已生效，按 token 兜底
+			// 释放，避免「已拉黑但登记项仍存活」时再遗留 30s ID 锁。
+			r.releaseLock(ctx, r.idLockKey(id), token)
 			return false, bizerrors.Wrapf(berr, "authz: 获取会话操作锁失败")
 		}
 		if lerr := batchLenErr(2, len(res)); lerr != nil {
+			r.releaseLock(ctx, r.idLockKey(id), token)
 			return false, lerr
 		}
 		if !res[0].OK {
