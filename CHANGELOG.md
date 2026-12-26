@@ -1,3 +1,9 @@
+## [v0.25.1] — 2026-12-26
+
+- fix(authz): Kick 合成批失败/长度违约时释放会话 ID 锁（#379/#381）；清理过期索引改为原子比较删除（#380）。fix(jwt/jwks): 新增 RefreshWithSignOptions（#382）；aud 类型异常 fail-closed（#383）；单条畸形 RSA JWK 跳过（#384）
+
+关联问题单：authx#379、authx#380、authx#381、authx#382、authx#383、authx#384。
+
 ## [v0.25.0] — 2026-12-25
 
 - perf(authz): StoreRegistry 热路径继续收口 Redis 往返：Kick 抢锁+读快照+TTL、重抢锁+复读主键、下线清理（双 SRem + 双 jti 比较删除）各并 1 批，Register 双 jti SetNX 并 1 批（占用回退逐枚）；新增可选能力面 BatchRevoker（RevokeBatch 同 TTL 多摘要一次拉黑），Kick 双 hash 拉黑 2→1 次；store 往返 Kick 11→8、Register 9→8，未实现逐条回退零行为差异
