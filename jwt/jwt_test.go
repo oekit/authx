@@ -282,8 +282,10 @@ func TestSignWithIssuedAt(t *testing.T) {
 	if got := decodeSegment(t, again, 1)["iat"]; got != float64(fixed.Unix()) {
 		t.Fatalf("second payload[iat] = %v, want %d（注入时钟下必须确定）", got, fixed.Unix())
 	}
-	// 解析侧读回同一签发时刻。
-	got, err := Parse(token, kp.Public)
+	// 解析侧读回同一签发时刻。#396：缺省 iat 校验会拒绝 future-iat 超出
+	// leeway 的令牌——本测试用 2100 年固定时钟保持签发字节确定，解析侧显式
+	// 放宽 leeway 覆盖该未来 iat（仅测试夹具口径）。
+	got, err := Parse(token, kp.Public, WithLeeway(time.Until(fixed)+time.Hour))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -319,7 +321,9 @@ func TestSignWithNow(t *testing.T) {
 	if p1["exp"] != float64(base.Add(time.Second).Add(time.Minute).Unix()) {
 		t.Fatalf("first exp = %v, want iat+ttl", p1["exp"])
 	}
-	if _, err := Parse(first, kp.Public); err != nil {
+	// #396：future-iat 超出 leeway 缺省拒绝；本测试的假时钟在未来，解析侧
+	// 显式放宽 leeway 覆盖（仅测试夹具口径）。
+	if _, err := Parse(first, kp.Public, WithLeeway(2*time.Hour)); err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
 }

@@ -54,7 +54,9 @@ func TestSignWithKeyIDHeaderRS256(t *testing.T) {
 		t.Fatalf("header = %v, want 恰含 alg/kid", hdr)
 	}
 
-	claims, err := Parse(token, kp.Public)
+	// #396：缺省 iat 校验拒绝 future-iat 超出 leeway 的令牌；本测试的固定
+	// 签发时钟在 2100 年（字节确定性），解析侧显式放宽 leeway 覆盖它。
+	claims, err := Parse(token, kp.Public, WithLeeway(time.Until(fixed)+time.Hour))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}

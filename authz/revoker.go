@@ -46,6 +46,12 @@ func TokenHash(token string) string {
 // 陈旧判定口径单点在 pwd.TokenStaleBefore（秒截断比较：iat 与截断点同秒不判
 // 陈旧）——实现 RevokedUser 必须复用该口径，禁止另写一份比较。
 //
+// ⚠️ iat 是陈旧判定的锚点（authx#396）：iat 晚于截断点的 future-iat 令牌在此
+// 判定下恒「未陈旧」，用户级吊销对它零效果。解析侧必须开启 iat 校验——authx/jwt
+// 缺省已挂 gojwt.WithIssuedAt（future-iat 超出 leeway 在解析期即拒绝）；自行
+// 解析令牌而不走 authx/jwt 的实现必须等价校验，否则持钥方预签的 future-iat
+// 令牌可穿透用户级吊销（fail-open）。
+//
 // 存储故障契约：实现出错必须返回 error，**不得**把故障折叠成「未吊销」放行
 // （fail-open 是黑名单最危险的缺省）。消费侧（authx/auth）把查询故障归 500：
 // 既不放行、也不放大成 401 全站踢下线。

@@ -67,7 +67,9 @@ func (s *SymmetricSigner) Sign(opts ...SignOption) (string, error) {
 // WithAudience/#66、WithExpectedIssuer/#95、WithAllowNoExpiry/#135）、同错误链
 // （外层哨兵 ErrInvalidToken 与 gojwt 底层 sentinel ErrTokenExpired/
 // ErrTokenSignatureInvalid 等双可 errors.Is，#70）。安全缺省同 Parse：强制 exp
-// （#135，WithAllowNoExpiry 豁免）与缺省 leeway 30s（#137，WithLeeway 覆盖）。
+// （#135，WithAllowNoExpiry 豁免）、校验 iat（#396，缺省挂 WithIssuedAt，拒绝
+// future-iat 超出 leeway 的令牌、缺失 iat 放行）与缺省 leeway 30s（#137，
+// WithLeeway 覆盖）。
 //
 // alg 混淆防护（#86）：入口绑定算法——gojwt.WithValidMethods(["HS256"]) 单算法
 // 白名单，RS256 令牌（无论密钥对真假）在本入口一律拒绝；RS256 的 Parse 同理只认
