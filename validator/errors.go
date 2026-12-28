@@ -44,7 +44,7 @@ type ValidationError struct {
 
 // FieldError 表示单个字段的验证错误。
 type FieldError struct {
-	Field   string `json:"field"`           // 字段名
+	Field   string `json:"field"`           // 字段路径（顶层为 json 字段名；嵌套点分如 user.email，切片带下标如 tags[1]）
 	Tag     string `json:"tag"`             // 验证标签
 	Param   string `json:"param,omitempty"` // 标签参数
 	Message string `json:"message"`         // 错误消息
@@ -92,10 +92,25 @@ func (e *ValidationError) Errors() []FieldError {
 }
 
 // Map 返回 field→message 映射，适用于 JSON 响应。
+//
+// 键为字段路径（顶层为 json 字段名；嵌套点分如 user.email，切片带下标如
+// tags[1]，见 FieldError.Field）。同一字段路径出现多条错误时，首条以原键
+// 保留、后续以 "key#2"、"key#3" 依次追加序号——保证 len(Map()) == Len()，
+// 不静默覆盖丢错（authx#395）。
 func (e *ValidationError) Map() map[string]string {
 	m := make(map[string]string, len(e.errors))
 	for _, fe := range e.errors {
-		m[fe.Field] = fe.Message
+		key := fe.Field
+		if _, dup := m[key]; dup {
+			for n := 2; ; n++ {
+				cand := fmt.Sprintf("%s#%d", fe.Field, n)
+				if _, exists := m[cand]; !exists {
+					key = cand
+					break
+				}
+			}
+		}
+		m[key] = fe.Message
 	}
 	return m
 }

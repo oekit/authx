@@ -54,7 +54,10 @@ func New() *PlaygroundValidator {
 // RegisterValidation 注册期 panic 转 error 同口径）。
 func (pv *PlaygroundValidator) Validate(obj any) error {
 	return withPanicGuard(fmt.Sprintf("Validate(%T)", obj), func() error {
-		return assembleValidationError(pv.validate.Struct(obj), validator.FieldError.Field)
+		// authx#395：字段名取字段路径（Namespace 优先）——只取叶字段名会让
+		// 嵌套结构体同名叶字段（user.email / profile.email）产出两条同 Field
+		// 的错误，在 Map() 里静默互相覆盖。
+		return assembleValidationError(pv.validate.Struct(obj), fieldPathName)
 	})
 }
 
@@ -168,10 +171,26 @@ func withPanicGuard(op string, fn func() error) (err error) {
 	return fn()
 }
 
+// fieldPathName 返回结构体校验的结构化字段名（authx#395）：Namespace 优先、
+// Field 兜底。上游 fe.Namespace() 形如 "Req.user.email"（逐段 json 字段名，
+// 切片元素带下标如 "tags[1]"）——剥掉首段根类型名得到调用方可辨的字段路径
+// "user.email"；顶层字段仍为 "name" 形态（剥根类型名后零漂移）。Namespace
+// 为空时回退 fe.Field()。
+func fieldPathName(fe validator.FieldError) string {
+	ns := fe.Namespace()
+	if ns == "" {
+		return fe.Field()
+	}
+	if _, rest, ok := strings.Cut(ns, "."); ok && rest != "" {
+		return rest
+	}
+	return ns
+}
+
 // assembleValidationError 把上游校验错误组装成门面结构化错误（#133：Validate
 // 与 validateVar 的共享尾段）。非 ValidationErrors 的错误（引擎自身故障等）
-// 原样上抛。nameOf 决定字段名口径——结构体路径取底层真实字段名（method
-// expression validator.FieldError.Field 直传），Var 路径底层给不出字段名
+// 原样上抛。nameOf 决定字段名口径——结构体路径取字段路径（fieldPathName：
+// Namespace 优先、剥根类型名，authx#395），Var 路径底层给不出字段名
 // （fe.Field()==""）时经闭包兜底调用方传入的 fieldName；消息统一走
 // formatMessageNamed（含空名回退链，消息永远有主语）。
 func assembleValidationError(err error, nameOf func(fe validator.FieldError) string) error {
