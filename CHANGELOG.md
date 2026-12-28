@@ -1,3 +1,9 @@
+## [v0.26.0] — 2026-12-28
+
+- validator：结构化错误面改字段路径（Namespace 优先，Map() 同路径追加序号）（#395）；jwt 解析侧默认开启 iat 校验（缺 iat 仍放行，future-iat 超 leeway 拒绝，属行为变更）（#396）
+
+关联问题单：authx#395、authx#396。
+
 ## [v0.25.1] — 2026-12-26
 
 - fix(authz): Kick 合成批失败/长度违约时释放会话 ID 锁（#379/#381）；清理过期索引改为原子比较删除（#380）。fix(jwt/jwks): 新增 RefreshWithSignOptions（#382）；aud 类型异常 fail-closed（#383）；单条畸形 RSA JWK 跳过（#384）
