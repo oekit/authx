@@ -6,8 +6,10 @@
 // 两形态共享同一套 SignOption/ParseOption/Claims 与校验语义；每个入口固定自己
 // 的算法（RS256 入口只认 RS256、HS256 入口只认 HS256），密钥形态绑定算法关死
 // alg 混淆。解析侧校验入口：WithAudience（#66）与 WithExpectedIssuer（#95）；
-// 解析侧安全缺省：强制 exp（#135，WithAllowNoExpiry 豁免）与 30s leeway（#137，
-// WithLeeway 覆盖）；签发侧 aud 出口：WithAudienceClaims（#117）——与
+// 解析侧安全缺省：强制 exp（#135，WithAllowNoExpiry 豁免）、校验 iat（#396，
+// 缺省挂 gojwt.WithIssuedAt：future-iat 超出 leeway 一律拒绝，防 future-iat
+// 令牌穿透以 iat 为锚点的用户级吊销；缺失 iat 仍放行，上游 required=false）
+// 与 30s leeway（#137，WithLeeway 覆盖）；签发侧 aud 出口：WithAudienceClaims（#117）——与
 // WithAudience 闭环，库签发的令牌可带 aud，多受众部署不再被迫手搓 payload。
 //
 // 硬契约（与既有消费方互通，不可改）：
@@ -383,8 +385,13 @@ func WithSymmetricKeyIDResolver(resolve func(kid string) ([]byte, error)) ParseO
 //   - 强制 exp（#135）：无 exp 令牌一律拒绝——「永不过期令牌是最危险的缺省」
 //     （签发侧 WithTTL(0) panic，#65）在解析侧不能单侧失效；确有消费无 exp
 //     令牌的场景显式 WithAllowNoExpiry 豁免（对偶签发侧 WithNoExpiry）；
+//   - 校验 iat（#396）：缺省挂 gojwt.WithIssuedAt——future-iat 超出 leeway 的令牌
+//     拒绝（ErrTokenUsedBeforeIssued，错误链可 Is）；iat 是用户级吊销（Revoker
+//     RevokedUser）的锚点，future-iat 会从截断点之后绕过它（fail-open），解析侧
+//     必须 fail-closed 拦截。缺失 iat 的令牌仍放行（上游 required=false）；
 //   - 缺省 leeway 30s（#137）：跨实例部署的秒级时钟漂移不应把刚签发的令牌
-//     拒在门外；WithLeeway 可覆盖（显式 0 = 严格零容忍）。
+//     拒在门外；WithLeeway 可覆盖（显式 0 = 严格零容忍）；iat 校验同样吃该
+//     leeway。
 //
 // 错误链保留（#70）：失败时外层哨兵 ErrInvalidToken 与 gojwt 底层 sentinel
 // （ErrTokenExpired/ErrTokenSignatureInvalid/ErrTokenNotValidYet 等）同时可
@@ -438,11 +445,17 @@ func Parse(token string, pub *rsa.PublicKey, opts ...ParseOption) (*Claims, erro
 
 // newParser 构造解析器（#86：入口绑定算法——单算法 WithValidMethods 白名单，
 // RS256 入口只认 RS256、HS256 入口只认 HS256，密钥形态绑定算法关死 alg 混淆；
-// #135 缺省 WithExpirationRequired 强制 exp，WithAllowNoExpiry 显式豁免）。
+// #135 缺省 WithExpirationRequired 强制 exp，WithAllowNoExpiry 显式豁免；
+// #396 缺省 WithIssuedAt 校验 iat——future-iat 超出 leeway 拒绝，缺失 iat 仍
+// 放行（上游 verifyIssuedAt required=false），两 Parse 入口与 Manager.ParseTyped
+// 共用本构造器即同一口径）。
 func newParser(o *parseOptions, alg string) *gojwt.Parser {
 	parserOpts := []gojwt.ParserOption{
 		gojwt.WithValidMethods([]string{alg}),
 		gojwt.WithLeeway(o.leeway),
+		// #396：解析侧 iat 校验缺省开启（fail-closed）。iat 是用户级吊销的锚点，
+		// 未校验时持钥方可预签 future-iat 令牌逃出 RevokeUser 截断点（fail-open）。
+		gojwt.WithIssuedAt(),
 	}
 	if !o.allowNoExpiry {
 		parserOpts = append(parserOpts, gojwt.WithExpirationRequired())
