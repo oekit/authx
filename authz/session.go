@@ -9,10 +9,15 @@ import (
 // ErrSessionNotFound 表示会话不在登记表（未登记 / 已过期 / 已下线）。
 var ErrSessionNotFound = errors.New("authz: 会话不存在")
 
-// ErrKickContended 表示 Kick 已完成双 hash 拉黑，但重抢 ID 锁失败——
-// 会话登记项仍存活、未被删除（#236）。调用方应视为**可重试**的临时态：
-// 令牌已不可用（拉黑已落地），但登记尚未下线（管理端仍会枚举到该会话）。
-var ErrKickContended = errors.New("authz: Kick 已完成拉黑但登记未删除（并发认领败方，可重试）")
+// ErrKickContended 表示 Kick 遇并发竞争未能完成下线（#236/#403），两种形态：
+//  1. 首段抢 ID 锁失败——另一 Register/Kick/Delete 正在临界区：本次未读快照、
+//     未拉黑、登记原样保留；
+//  2. 双 hash 拉黑已完整落地，但重抢 ID 锁失败——登记项仍存活、未被删除。
+//
+// 两种形态都**可重试**，调用方必须与「本就不在」(false, nil) 区分：不得把
+// 并发竞争当作幂等成功静默吞掉（管理端按 ID 强踢时应重试；轮换路径按认领
+// 败方归 ErrReplayed）。
+var ErrKickContended = errors.New("authz: Kick 并发竞争未完成（首段锁被占或已拉黑但登记未删除，可重试）")
 
 // Session 是一条在线会话登记项（设备/会话维度，#119）。
 //
@@ -75,10 +80,13 @@ type SessionRegistry interface {
 	// ErrSessionNotFound。
 	GetByJTI(ctx context.Context, jti string) (Session, error)
 	// ListByUser 枚举某用户的在线会话（管理端；按 LoginAt、ID 稳定排序，
-	// 过期会话不出现）。返回值是快照副本，改写不影响登记表。
+	// 过期会话不出现）。返回值是快照副本，改写不影响登记表。列表只包含
+	// refresh 索引归属一致（同 ID + 同登记代次）的会话，与点查路径的 ABA
+	// 防护同口径（#404）。
 	ListByUser(ctx context.Context, userID string) ([]Session, error)
 	// ListAll 枚举全平台在线会话（管理端全量入口，#218；排序与 ListByUser
-	// 一致，过期会话不出现）。返回值是快照副本。
+	// 一致，过期会话不出现）。返回值是快照副本。列表只包含 refresh 索引
+	// 归属一致（同 ID + 同登记代次）的会话（#404，同 ListByUser）。
 	ListAll(ctx context.Context) ([]Session, error)
 	// Delete 仅删除登记与索引（**不拉黑**），返回会话是否存在并被删除（#218）。
 	// 用于「令牌撤销已由其他路径完成、只需下线登记」的收尾（如 OAuth 撤销）；
@@ -90,9 +98,11 @@ type SessionRegistry interface {
 	//     会话已重建的 ABA 败方，#136）；
 	//   - (false, err)：拉黑或下线前置落地失败，登记**保留**（可重试）。
 	//
-	// 特例（#236）：拉黑已完整落地、但重枪 ID 锁失败时返回
-	// (false, ErrKickContended)——登记仍存活，调用方应视作可重试，不得
-	// 误当「登记不存在」的幂等成功。
+	// 特例（#236/#403）：并发竞争失败返回 (false, ErrKickContended)——既是
+	// 首段抢 ID 锁失败（另一 Register/Kick/Delete 正在临界区：本次未读快照、
+	// 未拉黑、登记原样保留），也是拉黑已完整落地、但重枪 ID 锁失败（登记仍
+	// 存活）。两者都表示「会话可能仍在且本次下线未完成」，调用方应视作可
+	// 重试，不得误当「登记不存在」的幂等成功。
 	//
 	// 原子认领（claim）是 refresh 轮换防重放的拍板点：并发轮换/强踢竞争同一
 	// 会话时恰有一个调用拿到 true，其余按败方拒绝——「旧 refresh 二次使用被拒」

@@ -732,7 +732,9 @@ func RunRegistry(t *testing.T, newStore StoreFactory) {
 				defer wg.Done()
 				<-start
 				kicked, err := reg.Kick(ctx, s.ID)
-				if err != nil {
+				// 败方合法结局（#236/#403）：(false, nil)（认领前已下线/已重建）
+				// 或 (false, ErrKickContended)（首段抢锁或重锁竞争失败，可重试）。
+				if err != nil && !errors.Is(err, authz.ErrKickContended) {
 					t.Errorf("Kick() error = %v", err)
 				}
 				results <- kicked

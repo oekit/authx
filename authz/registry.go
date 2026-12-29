@@ -257,6 +257,7 @@ func (r *StoreRegistry) GetByJTI(ctx context.Context, jti string) (Session, erro
 }
 
 // ListByUser 枚举某用户的在线会话（契约见 SessionRegistry）。
+// 逐条与 MGetter 批量路径都复核 refresh 索引归属（同 ID + 同登记代次，#404）。
 func (r *StoreRegistry) ListByUser(ctx context.Context, userID string) ([]Session, error) {
 	// #231：nil ctx 归一 Background，裸 ctx.Err() 对 nil 接口即 panic。
 	ctx = contextx.OrBackground(ctx)
@@ -275,6 +276,7 @@ func (r *StoreRegistry) ListByUser(ctx context.Context, userID string) ([]Sessio
 // 升级提示：all 索引是 v0.12.0 新增，升级前登记的**存量会话**不在索引里
 // （不 SCAN 全键反推，避免给存储面加全表扫描）。存量会话的轮换/强踢不受
 // 影响（refreshHash 索引仍在）；管理端全量枚举只覆盖升级后登记的会话。
+// 逐条与 MGetter 批量路径都复核 refresh 索引归属（同 ID + 同登记代次，#404）。
 func (r *StoreRegistry) ListAll(ctx context.Context) ([]Session, error) {
 	// #231：nil ctx 归一 Background，裸 ctx.Err() 对 nil 接口即 panic。
 	ctx = contextx.OrBackground(ctx)
@@ -290,11 +292,16 @@ func (r *StoreRegistry) ListAll(ctx context.Context) ([]Session, error) {
 
 // sessionsFromIDs 按 ID 集合读快照并稳定排序（ListByUser/ListAll 共用）。
 // keep 为 nil 表示不过滤；过期/已下线/索引错挂的成员不出现（快照语义）。
+//
+// 归属复核（#404）：候选快照还必须通过 refresh 索引复核——索引仍指向同一
+// ID + 同一登记代次（与 GetByRefreshHash 的 ABA 复核同口径）；索引错挂/旧
+// 代次残留的会话不出现。列表与点查路径的 ABA 防护因此同口径。
 func (r *StoreRegistry) sessionsFromIDs(ctx context.Context, ids []string, keep func(Session) bool) ([]Session, error) {
 	out := make([]Session, 0, len(ids))
-	// 批量路径（#291）：store 实现可选 MGetter 能力时，N 个会话快照以 1 次
-	// 批量读收口——此前逐条 Get 是 N+1 往返（ListByUser/ListAll 每管理页
-	// 一次，N=全平台在线会话数）。不支持时回退逐条（零行为差异）。
+	// 批量路径（#291）：store 实现可选 MGetter 能力时，N 个会话快照以批量读
+	// 收口（主键批 + refresh 归属复核批共 2 次，与 N 无关）——此前逐条 Get 是
+	// N+1 往返（ListByUser/ListAll 每管理页一次，N=全平台在线会话数）。不支持
+	// 时回退逐条（行为差异仅限往返数）。
 	if mg, canBatch := r.store.(MGetter); canBatch && len(ids) > 1 {
 		return r.sessionsFromIDsBatch(ctx, mg, ids, keep)
 	}
@@ -309,6 +316,13 @@ func (r *StoreRegistry) sessionsFromIDs(ctx context.Context, ids []string, keep 
 		if keep != nil && !keep(stored.Session) {
 			continue
 		}
+		matched, err := r.sessionRefreshIndexMatches(ctx, stored)
+		if err != nil {
+			return nil, err
+		}
+		if !matched {
+			continue // 索引错挂/代次不符（#404）：快照语义不出现
+		}
 		out = append(out, stored.Session)
 	}
 	// 稳定排序（LoginAt → ID）：管理端枚举顺序确定，不随集合遍历序漂。
@@ -322,8 +336,9 @@ func (r *StoreRegistry) sessionsFromIDs(ctx context.Context, ids []string, keep 
 }
 
 // MGetter 是 SessionStore 的可选批量读能力（性能扩展面，#291）：实现方支持时
-// StoreRegistry 的列表路径（ListByUser/ListAll）以一次批量读收口 N 个会话快照
-// （此前逐条 Get，N+1 往返）。未实现时回退逐条 Get，零行为差异。
+// StoreRegistry 的列表路径（ListByUser/ListAll）以批量读收口 N 个会话快照
+// （主键批 + refresh 索引归属复核批共 2 次，与 N 无关；此前逐条 Get，N+1
+// 往返）。未实现时回退逐条 Get，行为一致（仅往返数不同）。
 // values/ok 与 keys 一一对应；缺失/已过期位置 ok=false（与 Get 的
 // ("", false, nil) 契约对齐）；存储故障 ⇒ 整体 error。实现方少回元素属违约：
 // 批量路径以点名违约的 error 上抛（#331），不裸索引 panic。
@@ -332,8 +347,8 @@ type MGetter interface {
 }
 
 // sessionsFromIDsBatch 批量读形态的快照枚举（MGetter 路径单源）。
+// 主键批 + refresh 索引归属复核批（#404）共 2 次 MGet，仍与 N 无关。
 func (r *StoreRegistry) sessionsFromIDsBatch(ctx context.Context, mg MGetter, ids []string, keep func(Session) bool) ([]Session, error) {
-	out := make([]Session, 0, len(ids))
 	keys := make([]string, len(ids))
 	for i, id := range ids {
 		keys[i] = r.idKey(id)
@@ -349,9 +364,12 @@ func (r *StoreRegistry) sessionsFromIDsBatch(ctx context.Context, mg MGetter, id
 	if len(raws) != len(keys) || len(oks) != len(keys) {
 		return nil, bizerrors.Newf("authz: MGetter 违约——MGet 返回长度与 keys 不一一对应（keys=%d raws=%d oks=%d），契约要求 values/ok 与 keys 等长一一对应", len(keys), len(raws), len(oks))
 	}
+	// 先解码候选并做 keep 过滤（内存面无往返），再对候选的 refresh 索引做一次
+	// 归属复核批（#404）。
+	cands := make([]storedSession, 0, len(ids))
 	for i, id := range ids {
 		if !oks[i] {
-			continue // 过期/已下线/索引错挂：快照语义不出现
+			continue // 过期/已下线：快照语义不出现
 		}
 		var stored storedSession
 		if err := json.Unmarshal([]byte(raws[i]), &stored); err != nil {
@@ -360,7 +378,17 @@ func (r *StoreRegistry) sessionsFromIDsBatch(ctx context.Context, mg MGetter, id
 		if keep != nil && !keep(stored.Session) {
 			continue
 		}
-		out = append(out, stored.Session)
+		cands = append(cands, stored)
+	}
+	matched, err := r.refreshIndexBatchMatches(ctx, mg, cands)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Session, 0, len(cands))
+	for i, stored := range cands {
+		if matched[i] {
+			out = append(out, stored.Session)
+		}
 	}
 	// 稳定排序与逐条路径同一口径（LoginAt → ID）。
 	slices.SortFunc(out, func(a, b Session) int {
@@ -372,13 +400,75 @@ func (r *StoreRegistry) sessionsFromIDsBatch(ctx context.Context, mg MGetter, id
 	return out, nil
 }
 
+// refreshIndexBatchMatches 是批量路径的 refresh 索引归属复核（#404）：对候选
+// 快照的 refresh 索引做一次 MGet，复核索引仍指向「同 ID + 同登记代次」（与
+// GetByRefreshHash 的 ABA 口径一致）。返回与 cands 等长的匹配标记；索引缺失/
+// 错挂/代次不符（含 RefreshHash 为空）⇒ false；长度违约/索引损坏/存储故障 ⇒
+// error。
+func (r *StoreRegistry) refreshIndexBatchMatches(ctx context.Context, mg MGetter, cands []storedSession) ([]bool, error) {
+	matched := make([]bool, len(cands))
+	rkeys := make([]string, 0, len(cands))
+	rpos := make([]int, 0, len(cands))
+	for i, stored := range cands {
+		if stored.Session.RefreshHash == "" {
+			continue
+		}
+		rkeys = append(rkeys, r.refreshKey(stored.Session.RefreshHash))
+		rpos = append(rpos, i)
+	}
+	if len(rpos) == 0 {
+		return matched, nil
+	}
+	rraws, roks, err := mg.MGet(ctx, rkeys)
+	if err != nil {
+		return nil, bizerrors.Wrapf(err, "authz: 批量读取 refreshHash 索引失败")
+	}
+	if len(rraws) != len(rkeys) || len(roks) != len(rkeys) {
+		return nil, bizerrors.Newf("authz: MGetter 违约——MGet 返回长度与 keys 不一一对应（keys=%d raws=%d oks=%d），契约要求 values/ok 与 keys 等长一一对应", len(rkeys), len(rraws), len(roks))
+	}
+	for k, ci := range rpos {
+		if !roks[k] {
+			continue // 索引缺失/已清：不出现
+		}
+		mount, derr := decodeMount(rraws[k])
+		if derr != nil {
+			return nil, bizerrors.Wrapf(derr, "authz: refreshHash 索引数据损坏")
+		}
+		matched[ci] = mount.ID == cands[ci].Session.ID && mount.Generation == cands[ci].Generation
+	}
+	return matched, nil
+}
+
+// sessionRefreshIndexMatches 是逐条路径的 refresh 索引归属复核（#404）：refresh
+// 索引必须存在且指向「同 ID + 同登记代次」（与 GetByRefreshHash 的 ABA 复核
+// 同口径）。索引缺失/错挂/代次不符（含 RefreshHash 为空）⇒ (false, nil)；索引
+// 数据损坏或存储故障 ⇒ error。
+func (r *StoreRegistry) sessionRefreshIndexMatches(ctx context.Context, stored storedSession) (bool, error) {
+	if stored.Session.RefreshHash == "" {
+		return false, nil
+	}
+	raw, ok, err := r.store.Get(ctx, r.refreshKey(stored.Session.RefreshHash))
+	if err != nil {
+		return false, bizerrors.Wrapf(err, "authz: 查询 refreshHash 索引失败")
+	}
+	if !ok {
+		return false, nil
+	}
+	mount, err := decodeMount(raw)
+	if err != nil {
+		return false, bizerrors.Wrapf(err, "authz: refreshHash 索引数据损坏")
+	}
+	return mount.ID == stored.Session.ID && mount.Generation == stored.Generation, nil
+}
+
 // Kick 强踢单会话（契约见 SessionRegistry 的三态返回）。
 //
 // 时序（与旧 MemRegistry 的 #136 解锁-重锁窗口同构）：
 //
-//	ID 锁内读快照（Session + 登记代次 + 剩余寿命）→ 释放锁
+//	ID 锁内读快照（Session + 登记代次 + 剩余寿命；抢锁失败 ⇒ (false, ErrKickContended)）
+//	→ 释放锁
 //	→ 锁外双 hash 拉黑（失败 ⇒ (false, err)，登记保留可重试）
-//	→ 重抢 ID 锁，按**代次**复核：代次已变/主键已不在 ⇒ 败方 (false, nil)
+//	→ 重抢 ID 锁（失败 ⇒ (false, ErrKickContended)），按**代次**复核：代次已变/主键已不在 ⇒ 败方 (false, nil)
 //	→ 删主键（下线生效点）→ 尽力清理 refresh/用户索引 → (true, nil)
 func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 	// #231：nil ctx 归一 Background，裸 ctx.Err() 对 nil 接口即 panic。
@@ -418,8 +508,10 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 			return false, lerr
 		}
 		if !res[0].OK {
-			// 另一 Register/Kick 正在临界区：按不存在返回（幂等强踢常态）。
-			return false, nil
+			// 另一 Register/Kick/Delete 正在临界区（#403）：与重锁阶段同口径返回
+			// 可重试哨兵，不得按 (false, nil) 冒充「会话不存在」——本次未读快照、
+			// 未拉黑、登记原样保留。
+			return false, ErrKickContended
 		}
 		idRelease = func() { r.releaseLock(ctx, r.idLockKey(id), token) }
 		if res[1].OK {
@@ -436,8 +528,9 @@ func (r *StoreRegistry) Kick(ctx context.Context, id string) (bool, error) {
 			return false, err
 		}
 		if !acquired {
-			// 另一 Register/Kick 正在临界区：按不存在返回（幂等强踢常态）。
-			return false, nil
+			// 另一 Register/Kick/Delete 正在临界区（#403）：同 Batcher 路径，返回
+			// 可重试哨兵（本次未读快照、未拉黑、登记原样保留）。
+			return false, ErrKickContended
 		}
 		idRelease = release
 		stored, live, remaining, ttlOK, err = r.readSessionWithTTL(ctx, id)
