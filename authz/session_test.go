@@ -383,7 +383,9 @@ func TestMemRegistryKickUserVsKickRace(t *testing.T) {
 		defer wg.Done()
 		<-start // 屏障
 		n, err := reg.KickUser(ctx, "u1")
-		if err != nil {
+		// 竞争败方合法结局（#403）：ErrKickContended 是可重试哨兵（首段抢锁
+		// 或重锁被并发方占用），终态与计数不变式在下方钉死。
+		if err != nil && !errors.Is(err, ErrKickContended) {
 			t.Errorf("KickUser() error = %v", err)
 		}
 		kickedUser = n
@@ -392,7 +394,8 @@ func TestMemRegistryKickUserVsKickRace(t *testing.T) {
 		defer wg.Done()
 		<-start // 屏障
 		kicked, err := reg.Kick(ctx, "s0")
-		if err != nil {
+		// 竞争败方合法结局（#403）：(false, nil) 或 (false, ErrKickContended)。
+		if err != nil && !errors.Is(err, ErrKickContended) {
 			t.Errorf("Kick() error = %v", err)
 		}
 		kickedSingle = kicked
