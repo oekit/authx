@@ -150,10 +150,11 @@ func WithRegistryClock(f func() time.Time) MemRegistryOption {
 
 // NewMemRegistry 构造内存会话注册表。rev 是 Kick/KickUser 双 hash 拉黑的
 // 落地口，必须非 nil——强踢无拉黑等于假强踢（#65 同款零值透传纪律，构造期
-// fail-fast panic）。
+// fail-fast panic）。nil 判定含 typed-nil（#405）：(*MemRevoker)(nil) 同样在
+// 构造期受控 panic，不推迟到首次 Kick。
 func NewMemRegistry(rev Revoker, opts ...MemRegistryOption) *MemRegistry {
-	if rev == nil {
-		panic("authz: NewMemRegistry 需要非 nil Revoker——Kick/KickUser 的双 hash 拉黑经它落地，无拉黑的强踢是假强踢")
+	if isNilInterface(rev) {
+		panic("authz: NewMemRegistry 需要非 nil Revoker（typed-nil 同拒，#405）——Kick/KickUser 的双 hash 拉黑经它落地，无拉黑的强踢是假强踢")
 	}
 	m := &MemRegistry{now: time.Now}
 	for _, opt := range opts {
