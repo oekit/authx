@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -92,12 +93,15 @@ func WithStorePrefix(prefix string) StoreRegistryOption {
 
 // NewStoreRegistry 构造基于 SessionStore 的会话注册表。构造期 fail-fast：
 // rev/store 任一为 nil 直接报错（无拉黑的强踢是假强踢；无存储的注册表是空壳）。
+// nil 判定含 typed-nil（#405）：(*MemRevoker)(nil) / (*MemSessionStore)(nil)
+// 这类「接口非 nil 但内部是指针 nil」同样在构造期拒绝，不推迟到首次
+// Kick/GetByID 懒 panic。
 func NewStoreRegistry(rev Revoker, store SessionStore, opts ...StoreRegistryOption) (*StoreRegistry, error) {
-	if rev == nil {
-		return nil, bizerrors.New("authz: NewStoreRegistry 需要非 nil Revoker——Kick/KickUser 的双 hash 拉黑经它落地")
+	if isNilInterface(rev) {
+		return nil, bizerrors.New("authz: NewStoreRegistry 需要非 nil Revoker（typed-nil 同拒，#405）——Kick/KickUser 的双 hash 拉黑经它落地")
 	}
-	if store == nil {
-		return nil, bizerrors.New("authz: NewStoreRegistry 需要非 nil SessionStore")
+	if isNilInterface(store) {
+		return nil, bizerrors.New("authz: NewStoreRegistry 需要非 nil SessionStore（typed-nil 同拒，#405）")
 	}
 	r := &StoreRegistry{rev: rev, store: store, prefix: defaultStorePrefix}
 	for _, opt := range opts {
@@ -1304,6 +1308,24 @@ func (r *StoreRegistry) releaseLock(ctx context.Context, key, token string) {
 	}
 	if _, err := r.store.Del(rctx, key); err != nil {
 		log.CtxWarn(rctx, "会话操作锁释放失败（等待 TTL 自然过期）", "key", key, logx.ErrKey, err)
+	}
+}
+
+// isNilInterface 判定接口值是否为 nil（含 typed-nil，#405）：无类型 nil 直接
+// 判等；指针/映射/切片/通道/函数等可 nil 类型用反射 IsNil 判定——把
+// (*MemRevoker)(nil) / (*MemSessionStore)(nil) 这类「接口恒等判 non-nil、内部
+// 却是指针 nil」的值挡在构造期，故障不推迟到首次业务调用（与 validator #150
+// 的 isNilValidator 同口径）。
+func isNilInterface(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch rv := reflect.ValueOf(v); rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer,
+		reflect.Slice, reflect.UnsafePointer:
+		return rv.IsNil()
+	default:
+		return false
 	}
 }
 

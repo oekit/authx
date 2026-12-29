@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
@@ -169,12 +170,30 @@ func WithParseOptions(opts ...jwt.ParseOption) FlowOption {
 	}
 }
 
+// isNilInterface 判定接口值是否为 nil（含 typed-nil，#405）：无类型 nil 直接
+// 判等；指针/映射/切片/通道/函数等可 nil 类型用反射 IsNil 判定——与 authz
+// 同款助手及 validator #150 的 isNilValidator 同口径（包内私有，不引入跨层依赖）。
+func isNilInterface(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch rv := reflect.ValueOf(v); rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Pointer,
+		reflect.Slice, reflect.UnsafePointer:
+		return rv.IsNil()
+	default:
+		return false
+	}
+}
+
 // NewFlow 构造认证流编排器。构造期 fail-fast（jwt.NewManagerRS256 同一哲学）：
 // 依赖任一缺失、TTL 未配置/非正、ttlRefresh < ttlAccess 直接报错——这些零值
-// 透传到第一次签发/轮换才炸出来毫无收益。
+// 透传到第一次签发/轮换才炸出来毫无收益。sessions/rev 的 nil 判定含
+// typed-nil（#405）：(*authz.MemRegistry)(nil) / (*authz.MemRevoker)(nil) 同样
+// 在构造期拒绝，不推迟到首次轮换/撤销查询懒 panic。
 func NewFlow(m *jwt.Manager, sessions authz.SessionRegistry, rev authz.Revoker, opts ...FlowOption) (*Flow, error) {
-	if m == nil || sessions == nil || rev == nil {
-		return nil, bizerrors.New("auth: NewFlow 需要非 nil 的 jwt.Manager / SessionRegistry / Revoker")
+	if m == nil || isNilInterface(sessions) || isNilInterface(rev) {
+		return nil, bizerrors.New("auth: NewFlow 需要非 nil 的 jwt.Manager / SessionRegistry / Revoker（typed-nil 同拒，#405）")
 	}
 	f := &Flow{
 		jwt:        m,
