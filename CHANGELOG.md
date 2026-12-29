@@ -1,3 +1,9 @@
+## [v0.26.1] — 2026-12-30
+
+- Kick 首段锁竞争返回 ErrKickContended；ListByUser 补 refresh 索引归属复核；构造期 nil 守卫拦 typed-nil（#403 #404 #405）
+
+关联问题单：authx#403、authx#404、authx#405。
+
 ## [v0.26.0] — 2026-12-28
 
 - validator：结构化错误面改字段路径（Namespace 优先，Map() 同路径追加序号）（#395）；jwt 解析侧默认开启 iat 校验（缺 iat 仍放行，future-iat 超 leeway 拒绝，属行为变更）（#396）
