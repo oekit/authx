@@ -126,7 +126,10 @@ func TestRevokeUserVsKickRace(t *testing.T) {
 	close(start)
 	wg.Wait()
 
-	if revokeErr != nil {
+	// 败方可重试结局（#403）：RevokeUser→KickUser 与并发 Kick 抢同一会话 ID 锁
+	// 失败时返回 ErrKickContended（可重试临时态，不再伪装成 (false,nil) 静默吞掉）；
+	// 用户级截断已落地、终态不变式在下方钉死。
+	if revokeErr != nil && !errors.Is(revokeErr, authz.ErrKickContended) {
 		t.Fatalf("RevokeUser() error = %v", revokeErr)
 	}
 	if list, _ := reg.ListByUser(ctx, "u1"); len(list) != 0 {

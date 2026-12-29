@@ -100,9 +100,9 @@ func TestListByUserBatchMGetLengthMismatch(t *testing.T) {
 	}
 }
 
-// TestListByUserBatchMGet MGetter 能力面：ListByUser 以 1 次批量读收口 N 个
-// 快照（此前逐条 Get 是 N+1 往返，管理页随在线会话数线性劣化）；未实现
-// MGetter 的 store 自动回退逐条，行为不变。
+// TestListByUserBatchMGet MGetter 能力面：ListByUser 以批量读收口 N 个快照
+// （主键批 + refresh 索引归属复核批共 2 次，#404；此前逐条 Get 是 N+1 往返，
+// 管理页随在线会话数线性劣化）；未实现 MGetter 的 store 自动回退逐条，行为一致。
 func TestListByUserBatchMGet(t *testing.T) {
 	ctx := context.Background()
 	base := NewMemSessionStore()
@@ -119,7 +119,7 @@ func TestListByUserBatchMGet(t *testing.T) {
 		}
 	}
 
-	// 批量路径：MGet 恰 1 次、逐条 Get 0 次。
+	// 批量路径：MGet 恰 2 次（主键批 + refresh 归属复核批，与 N 无关）、逐条 Get 0 次。
 	cs := &countingStore{SessionStore: base}
 	breg, err := NewStoreRegistry(NewMemRevoker(), cs)
 	if err != nil {
@@ -147,8 +147,8 @@ func TestListByUserBatchMGet(t *testing.T) {
 	if len(got) != 5 {
 		t.Fatalf("ListByUser = %d sessions, want 5", len(got))
 	}
-	if cs.mgets.Load() != 1 || cs.gets.Load() != 0 {
-		t.Fatalf("批量面失真: mgets=%d gets=%d（want 1/0）", cs.mgets.Load(), cs.gets.Load())
+	if cs.mgets.Load() != 2 || cs.gets.Load() != 0 {
+		t.Fatalf("批量面失真: mgets=%d gets=%d（want 2/0：主键批 + refresh 归属复核批）", cs.mgets.Load(), cs.gets.Load())
 	}
 	// 稳定序（LoginAt → ID）与逐条路径一致。
 	if got[0].ID != "a-sess" || got[4].ID != "e-sess" {
