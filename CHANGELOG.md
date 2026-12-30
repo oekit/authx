@@ -1,3 +1,9 @@
+## [v0.26.2] — 2026-12-30
+
+- RotateRefresh/RevokeUser/IsRevoked 与 uidgen reader 入口 nil 守卫覆盖 typed-nil（#411 #412）
+
+关联问题单：authx#411、authx#412。
+
 ## [v0.26.1] — 2026-12-30
 
 - Kick 首段锁竞争返回 ErrKickContended；ListByUser 补 refresh 索引归属复核；构造期 nil 守卫拦 typed-nil（#403 #404 #405）
