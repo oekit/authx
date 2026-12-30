@@ -6,7 +6,7 @@ require (
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/oekit/logx v0.20.1
-	github.com/oekit/pkg v0.94.1
+	github.com/oekit/pkg v0.94.2
 )
 
 require (
