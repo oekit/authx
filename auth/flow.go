@@ -253,8 +253,8 @@ func (f *Flow) IssuePair(ctx context.Context, u *User, meta SessionMeta) (*Token
 // errors.Is 对 ErrReplayed（401/重放面）与 authz.ErrKickContended
 // （可重试临时态分流，session.go 契约）两判据同时成立。
 func (f *Flow) RotateRefresh(ctx context.Context, repo UserRepo, refresh string, meta SessionMeta) (*TokenPair, *User, error) {
-	if repo == nil {
-		return nil, nil, bizerrors.New("auth: RotateRefresh 需要非 nil UserRepo")
+	if isNilInterface(repo) {
+		return nil, nil, bizerrors.New("auth: RotateRefresh 需要非 nil UserRepo（typed-nil 同拒，#411）")
 	}
 	claims, err := f.jwt.ParseTyped(jwt.TokenRefresh, refresh, slices.Clone(f.parseOpts)...)
 	if err != nil {
@@ -367,8 +367,8 @@ func (f *Flow) Logout(ctx context.Context, access, refresh string) error {
 // 两步失败 errors.Join 聚合（部分落地也要报全，调用方决定重试口径）。
 // at 取改密时刻（pwd.ApplyExpiryOnLogin/改密路径同源）。
 func RevokeUser(ctx context.Context, rev authz.Revoker, sessions authz.SessionRegistry, userID string, at time.Time) error {
-	if rev == nil || sessions == nil {
-		return bizerrors.New("auth: RevokeUser 需要非 nil Revoker / SessionRegistry")
+	if isNilInterface(rev) || isNilInterface(sessions) {
+		return bizerrors.New("auth: RevokeUser 需要非 nil Revoker / SessionRegistry（typed-nil 同拒，#411）")
 	}
 	if userID == "" {
 		return bizerrors.New("auth: RevokeUser 的 userID 不能为空")
@@ -392,8 +392,8 @@ func (f *Flow) RevokeUser(ctx context.Context, userID string, at time.Time) erro
 // （TokenHash 键）或用户级截断（iat 陈旧，pwd.TokenStaleBefore 口径）任一
 // 命中即真。查询故障原样上抛（消费侧归 500——不放行、不放大 401）。
 func IsRevoked(ctx context.Context, rev authz.Revoker, token, userID string, iat time.Time) (bool, error) {
-	if rev == nil {
-		return false, bizerrors.New("auth: IsRevoked 需要非 nil Revoker")
+	if isNilInterface(rev) {
+		return false, bizerrors.New("auth: IsRevoked 需要非 nil Revoker（typed-nil 同拒，#411）")
 	}
 	if hit, err := rev.Revoked(ctx, authz.TokenHash(token)); err != nil {
 		return false, bizerrors.Wrapf(err, "auth: 撤销查询失败")
