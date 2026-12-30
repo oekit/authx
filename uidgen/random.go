@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strconv"
 
 	bizerrors "github.com/oekit/pkg/errors"
@@ -65,10 +66,12 @@ func RandomHexE(nBytes int) (string, error) {
 // hex 编码，专供测试注入确定性/必然失败的随机源（也供调用方自带可信随机源）。
 // 入参校验与 RandomHex 同款（nBytes <= 0 panic，checkHexArgs 单一来源）；nil
 // reader 视为非法入参 panic——显式源是调用方的承诺，nil 不是「用默认」。
+// typed-nil（(*bytes.Reader)(nil) / (*os.File)(nil) 等）与无类型 nil 同判
+// （#412，isNilReader），不把 panic 漂移到 io.ReadFull 读取点。
 // 读取语义 io.ReadFull：注入短读 reader（如每次只吐 3 字节）循环读满。
 func RandomHexFrom(r io.Reader, nBytes int) (string, error) {
 	checkHexArgs(nBytes)
-	if r == nil {
+	if isNilReader(r) {
 		panic("uidgen: RandomHexFrom 随机源 reader 为 nil")
 	}
 	b := make([]byte, nBytes)
@@ -76,6 +79,24 @@ func RandomHexFrom(r io.Reader, nBytes int) (string, error) {
 		return "", bizerrors.Wrapf(err, "uidgen: 随机源读取失败")
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// isNilReader 判定 r 是否为 nil（含 typed-nil，#412）：接口恒等判定只挡无类型
+// nil，挡不住装了 nil 指针的接口值（(*bytes.Reader)(nil) / (*os.File)(nil)）——
+// 放行后 panic 漂移到 io.ReadFull 读取点（采样循环深处）或懒报读取失败。
+// 可 nil 的底层种类按 reflect.IsNil 同判，口径对齐同仓 auth 的 isNilInterface
+// 与 authz 的 typed-nil 守卫助手（包内私有，不引入跨层依赖）。
+func isNilReader(r io.Reader) bool {
+	if r == nil {
+		return true
+	}
+	rv := reflect.ValueOf(r)
+	switch rv.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+		return rv.IsNil()
+	default:
+		return false
+	}
 }
 
 // checkHexArgs 校验 RandomHex/RandomHexE 的入参（两形态同款防呆，非法入参当场暴露）。
@@ -189,6 +210,8 @@ func sampleRunes(read func([]byte) (int, error), runes []rune, n int) (string, e
 // RandomString/RandomStringE 共用同一份拒绝采样实现（sampleRunes，无第二份
 // 256%len 偏差修复代码）。入参校验同 panic 版（n<=0 / 空 alphabet / 字符数
 // >256 panic，checkStringArgs 单一来源）；nil reader 视为非法入参 panic。
+// typed-nil 与无类型 nil 同判（#412，isNilReader），入口即受控 panic，不把
+// panic 漂移进拒绝采样回调深处。
 // 读取语义 io.ReadFull：注入短读 reader（如每次只吐 3 字节）循环读满。
 //
 // 失败形态（#190）：读满但恒产出被拒字节的 reader（全 0xFF 填充、写错的
@@ -197,7 +220,7 @@ func sampleRunes(read func([]byte) (int, error), runes []rune, n int) (string, e
 // （errors.Is(errSampleStalled) 可辨），有限步内退出。
 func RandomStringFrom(r io.Reader, alphabet string, n int) (string, error) {
 	runes := checkStringArgs(alphabet, n)
-	if r == nil {
+	if isNilReader(r) {
 		panic("uidgen: RandomStringFrom 随机源 reader 为 nil")
 	}
 	s, err := sampleRunes(func(b []byte) (int, error) { return io.ReadFull(r, b) }, runes, n)
