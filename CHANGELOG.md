@@ -1,3 +1,9 @@
+## [v0.26.3] — 2026-12-31
+
+- 用户级吊销栅栏封堵 RotateRefresh 与 RevokeUser 并发逃逸（#419）
+
+关联问题单：authx#419。
+
 ## [v0.26.2] — 2026-12-30
 
 - RotateRefresh/RevokeUser/IsRevoked 与 uidgen reader 入口 nil 守卫覆盖 typed-nil（#411 #412）
