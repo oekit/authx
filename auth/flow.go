@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/oekit/authx/authz"
@@ -238,7 +239,11 @@ func (f *Flow) IssuePair(ctx context.Context, u *User, meta SessionMeta) (*Token
 //     （角色变更随轮换生效）；
 //  5. **原子认领旧会话**（Kick，先拉黑双 hash 后删键）：恰一个轮换胜出，
 //     败方/被强踢者 ⇒ ErrReplayed——旧 refresh 单次使用不靠时序运气；
-//  6. 签发新对并登记新会话（issueTail）；
+//  6. 签发新对并登记新会话（issueTail）；**并发吊销栅栏复核**（#419）：
+//     撤销检查前捕获用户级吊销代数，登记成功后若代数已变（并发 RevokeUser
+//     的截断点已写入并先于 KickUser 生效）⇒ 立即 Kick 新会话 + 拉黑新双
+//     令牌并返回 ErrUnauthorized——覆盖「KickUser 扫表时新会话尚未登记」的
+//     逃逸窗口；
 //  7. TouchLogin 尽力而为（失败只记日志）。
 //
 // 时序拍板（与 Manager.Refresh 的差异）：**先认领后签发**——Manager.Refresh
@@ -299,6 +304,11 @@ func (f *Flow) RotateRefresh(ctx context.Context, repo UserRepo, refresh string,
 		return nil, nil, bizerrors.Wrapf(err, "auth: 查询角色失败")
 	}
 
+	// 用户级吊销栅栏（#419）：在撤销检查前捕获该用户的吊销代数——
+	// RevokeUser 写入截断点后会递增代数（先于 KickUser 生效），Register
+	// 成功后复核代数，已变则说明并发强踢发生在检查之后，须立即回滚新会话。
+	revFence := currentUserRevokeFence(f.revoker, claims.Subject)
+
 	// 原子认领旧会话（防重放拍板点，见方法契约第 5 条）。
 	kicked, err := f.sessions.Kick(ctx, old.ID)
 	if err != nil {
@@ -334,6 +344,16 @@ func (f *Flow) RotateRefresh(ctx context.Context, repo UserRepo, refresh string,
 		// issueTail 自身回收（拉黑）。
 		return nil, nil, err
 	}
+	// 后置复核（#419）：并发 RevokeUser 在本次轮换通过撤销检查后递增了吊销
+	// 代数（其 KickUser 扫表可能因新会话尚未 Register 而漏掉），立即回收
+	// 逃逸的新会话与新令牌并拒绝，不得让改密/封禁后的会话存活。
+	if currentUserRevokeFence(f.revoker, claims.Subject) != revFence {
+		rollbackErr := f.rollbackRevokedRotation(ctx, pair)
+		return nil, nil, errors.Join(
+			fmt.Errorf("%w: 并发用户级吊销（改密/风控），轮换已回滚", ErrUnauthorized),
+			rollbackErr,
+		)
+	}
 	if err := repo.TouchLogin(ctx, user.ID); err != nil {
 		log.CtxWarn(ctx, "TouchLogin failed (best-effort, ignored)",
 			"user_id", user.ID, logx.ErrKey, err)
@@ -360,7 +380,9 @@ func (f *Flow) Logout(ctx context.Context, access, refresh string) error {
 // RevokeUser 用户级吊销编排（#121 改密陈旧吊销钩子；风控「封禁下线」同口）：
 //
 //  1. authz.Revoker.RevokeUser 截断点（at 之前签发的令牌判陈旧，落 #119
-//     用户级撤销黑名单）——覆盖未登记/跨实例的存量令牌；
+//     用户级撤销黑名单）——覆盖未登记/跨实例的存量令牌；写入后立即递增
+//     用户级吊销代数栅栏（#419，先于 KickUser 生效），令并发的 RotateRefresh
+//     在登记后复核回滚逃逸的新会话；
 //  2. authz.SessionRegistry.KickUser 全会话强踢（双 hash 拉黑 + 删键）——
 //     在线会话立即下线，不等陈旧判定逐请求拦截。
 //
@@ -377,8 +399,83 @@ func RevokeUser(ctx context.Context, rev authz.Revoker, sessions authz.SessionRe
 	if err := rev.RevokeUser(ctx, userID, at); err != nil {
 		errs = append(errs, bizerrors.Wrapf(err, "auth: 用户级截断失败"))
 	}
+	// 用户级吊销栅栏（#419）：截断点写入后、KickUser 生效前递增该用户吊销
+	// 代数——RotateRefresh 过检查后 Register 前若被反转，后置复核命中并
+	// 回滚新会话（失败也递增：fail-closed，宁可回滚并发轮换也不放行）。
+	bumpUserRevokeFence(rev, userID)
 	if _, err := sessions.KickUser(ctx, userID); err != nil {
 		errs = append(errs, bizerrors.Wrapf(err, "auth: 强踢全会话失败"))
+	}
+	return errors.Join(errs...)
+}
+
+// 用户级吊销栅栏（#419）：按 Revoker 实例 + userID 记录吊销代数（seq）。
+//
+// 解决 RotateRefresh 与 RevokeUser 并发的「撤销检查已过、新会话尚未
+// Register」窗口逃逸强踢：RevokeUser 写截断点后递增代数（先于 KickUser
+// 生效）；RotateRefresh 在撤销检查前捕获代数、Register 成功后复核，代数
+// 已变即 Kick 新会话 + revokePair 回收新令牌并返回 ErrUnauthorized。
+//
+// 状态放在 auth 包内部而非 authz.Revoker / SessionRegistry 接口上（不破坏
+// 公共接口，自定义 Revoker 实现无需改动）；按 Revoker 身份分账使包级
+// RevokeUser 与 Flow.RevokeUser 对同一状态面共享同一栅栏。
+var (
+	revokeFenceMu sync.Mutex
+	revokeFence   = make(map[any]map[string]uint64)
+)
+
+// revokerPtrKey 是指针类 Revoker 的身份键（类型 + 地址）。
+type revokerPtrKey struct {
+	typ reflect.Type
+	ptr uintptr
+}
+
+// revokerFenceKey 返回 Revoker 实例的身份键：指针类按类型+地址唯一标识；
+// 可比较值直接用值本身；不可比较值退化为类型键（同类型实现共享栅栏，
+// 方向偏收紧）。
+func revokerFenceKey(rev authz.Revoker) any {
+	rv := reflect.ValueOf(rev)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Chan, reflect.Func, reflect.Slice, reflect.UnsafePointer:
+		return revokerPtrKey{typ: rv.Type(), ptr: rv.Pointer()}
+	default:
+		if rv.Type().Comparable() {
+			return rev
+		}
+		return rv.Type()
+	}
+}
+
+// currentUserRevokeFence 返回 userID 当前吊销代数（无记录为 0）。
+func currentUserRevokeFence(rev authz.Revoker, userID string) uint64 {
+	key := revokerFenceKey(rev)
+	revokeFenceMu.Lock()
+	defer revokeFenceMu.Unlock()
+	return revokeFence[key][userID]
+}
+
+// bumpUserRevokeFence 递增 userID 的吊销代数（RevokeUser 截断点写入后调用）。
+func bumpUserRevokeFence(rev authz.Revoker, userID string) {
+	key := revokerFenceKey(rev)
+	revokeFenceMu.Lock()
+	defer revokeFenceMu.Unlock()
+	users := revokeFence[key]
+	if users == nil {
+		users = make(map[string]uint64)
+		revokeFence[key] = users
+	}
+	users[userID]++
+}
+
+// rollbackRevokedRotation 回收并发用户级吊销后逃逸的新会话与双令牌（#419）：
+// Kick 新会话（已被并发 KickUser 踢掉视作成功）+ revokePair 拉黑新令牌。
+func (f *Flow) rollbackRevokedRotation(ctx context.Context, pair *TokenPair) error {
+	var errs []error
+	if _, err := f.sessions.Kick(ctx, pair.Session.ID); err != nil {
+		errs = append(errs, bizerrors.Wrapf(err, "auth: 回收逃逸新会话失败"))
+	}
+	if err := f.revokePair(ctx, "auth: 回收并发吊销后的新令牌", pair.Access, pair.Refresh); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }
