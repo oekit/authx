@@ -8,7 +8,7 @@
 ## 安装
 
 ```bash
-go get github.com/oekit/authx@v0.26.2
+go get github.com/oekit/authx@v0.26.3
 ```
 
 ## 这个仓库做什么
