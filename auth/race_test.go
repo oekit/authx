@@ -142,3 +142,109 @@ func TestRevokeUserVsKickRace(t *testing.T) {
 		}
 	}
 }
+
+// registerGateRegistry 在新会话 Register 前设屏障（#419 回归）：模拟
+// RotateRefresh 已通过撤销检查、已 Kick 旧会话、已签发新令牌，但新会话尚未
+// 落表的窗口，把并发 RevokeUser 与 Register 的交错定序成必然事件。
+type registerGateRegistry struct {
+	authz.SessionRegistry
+	registered chan struct{}
+	release    chan struct{}
+}
+
+func (g *registerGateRegistry) Register(ctx context.Context, s authz.Session, ttl time.Duration) error {
+	close(g.registered)
+	<-g.release
+	return g.SessionRegistry.Register(ctx, s, ttl)
+}
+
+// 【钉】轮换与用户级吊销并发（#419）：RotateRefresh 通过撤销检查之后、新会话
+// Register 之前，并发 RevokeUser（改密陈旧钩子/风控封禁强踢）完成截断点写入
+// + KickUser 扫表（此刻登记表为空）——旧实现随后 Register 把新会话入册且新
+// access 通过 ParseAccess，改密/封禁后仍持有有效会话与 access。修复后任务
+// 交错下终态不变式：ListByUser == 0，且若轮换返回成功则新 access 必须
+// ErrUnauthorized（不得逃逸）；返回失败则必须是 ErrUnauthorized 链。
+func TestRotateRefreshVsRevokeUserRace(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("revoke_between_check_and_register", func(t *testing.T) {
+		f, _, reg, clk := newTestFlow(t)
+		gate := &registerGateRegistry{
+			SessionRegistry: reg,
+			registered:      make(chan struct{}),
+			release:         make(chan struct{}),
+		}
+		repo := &fakeRepo{user: &User{ID: "u1"}}
+		pair, err := f.IssuePair(ctx, &User{ID: "u1"}, SessionMeta{})
+		if err != nil {
+			t.Fatalf("IssuePair() error = %v", err)
+		}
+		// 登录登记走原始注册表；屏障只套在后续 RotateRefresh 的 Register 上。
+		f.sessions = gate
+
+		type rotResult struct {
+			pair *TokenPair
+			err  error
+		}
+		done := make(chan rotResult, 1)
+		go func() {
+			p, _, err := f.RotateRefresh(ctx, repo, pair.Refresh, SessionMeta{})
+			done <- rotResult{pair: p, err: err}
+		}()
+
+		// 等 RotateRefresh 走到 Register 前（撤销检查已过、旧会话已 Kick、新令牌已签）。
+		<-gate.registered
+		// 竞态窗口：RevokeUser 完整落地（截断点 + KickUser 扫表，此刻表为空）。
+		if err := f.RevokeUser(ctx, "u1", clk.Now()); err != nil {
+			t.Fatalf("RevokeUser() error = %v", err)
+		}
+		if list, err := reg.ListByUser(ctx, "u1"); err != nil || len(list) != 0 {
+			t.Fatalf("RevokeUser 后登记表应仍为空：len=%d err=%v", len(list), err)
+		}
+		// 放行 Register：新会话试图落表。
+		close(gate.release)
+		res := <-done
+
+		// 终态不变式 1：无论交错胜负，强踢返回后不得有会话残留。
+		if list, err := reg.ListByUser(ctx, "u1"); err != nil || len(list) != 0 {
+			t.Fatalf("终态会话残留 %d（err=%v）——新会话逃逸强踢", len(list), err)
+		}
+		// 终态不变式 2：新 access 不得有效；轮换要么明确失败（ErrUnauthorized），
+		// 要么成功但新 access 必须被 ParseAccess 判 ErrUnauthorized（不可能同时）。
+		if res.err != nil {
+			if !errors.Is(res.err, ErrUnauthorized) {
+				t.Fatalf("轮换失败应归 ErrUnauthorized：err=%v", res.err)
+			}
+			if res.pair != nil {
+				t.Fatalf("轮换失败不得返回令牌对：%+v", res.pair)
+			}
+			return
+		}
+		if _, perr := f.ParseAccess(ctx, res.pair.Access); !errors.Is(perr, ErrUnauthorized) {
+			t.Fatalf("逃逸：新 access 通过 ParseAccess（err=%v）", perr)
+		}
+	})
+
+	t.Run("rotate_before_revoke", func(t *testing.T) {
+		f, _, reg, clk := newTestFlow(t)
+		repo := &fakeRepo{user: &User{ID: "u1"}}
+		pair, err := f.IssuePair(ctx, &User{ID: "u1"}, SessionMeta{})
+		if err != nil {
+			t.Fatalf("IssuePair() error = %v", err)
+		}
+		rotated, _, err := f.RotateRefresh(ctx, repo, pair.Refresh, SessionMeta{})
+		if err != nil {
+			t.Fatalf("RotateRefresh() error = %v", err)
+		}
+		// 轮换先落定（新会话在册），随后 RevokeUser 强踢。
+		if err := f.RevokeUser(ctx, "u1", clk.Now()); err != nil {
+			t.Fatalf("RevokeUser() error = %v", err)
+		}
+		if list, err := reg.ListByUser(ctx, "u1"); err != nil || len(list) != 0 {
+			t.Fatalf("终态会话残留 %d（err=%v）", len(list), err)
+		}
+		if _, perr := f.ParseAccess(ctx, rotated.Access); !errors.Is(perr, ErrUnauthorized) {
+			t.Fatalf("轮换所得 access 在强踢后必须 ErrUnauthorized：err=%v", perr)
+		}
+	})
+}
