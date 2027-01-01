@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oekit/authx/authz"
+	"github.com/oekit/kitx/authz"
 )
 
 // plainSessionStore 只暴露 SessionStore 接口方法（不实现 Batcher/MGetter），

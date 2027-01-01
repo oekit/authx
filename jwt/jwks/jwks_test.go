@@ -16,7 +16,7 @@ import (
 
 	gojwt "github.com/golang-jwt/jwt/v5"
 
-	"github.com/oekit/authx/jwt"
+	"github.com/oekit/kitx/jwt"
 )
 
 // testKeys 是包级复用的三把 RSA 密钥（k1/k2 轮换对 + k3 兜底），

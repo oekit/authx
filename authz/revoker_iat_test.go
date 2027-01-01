@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// TestRevokedUser_FutureIatIsNotStale 对照用例（authx#396）：用户级截断点以
+// TestRevokedUser_FutureIatIsNotStale 对照用例（kitx#396）：用户级截断点以
 // iat 为锚点，future-iat（晚于截断点）在这条判定里恒「未陈旧」——所以解析侧
 // 必须校验 iat（jwt 解析缺省挂 WithIssuedAt 拒绝 future-iat），否则持钥方
 // 预签的 future-iat 令牌可穿透用户级吊销（fail-open）。本用例钉住锚点语义。

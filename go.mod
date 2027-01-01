@@ -1,4 +1,4 @@
-module github.com/oekit/authx
+module github.com/oekit/kitx
 
 go 1.26.0
 
@@ -6,7 +6,7 @@ require (
 	github.com/go-playground/validator/v10 v10.30.6
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/oekit/logx v0.20.2
-	github.com/oekit/pkg v0.94.4
+	github.com/oekit/pkg v0.95.0
 )
 
 require (

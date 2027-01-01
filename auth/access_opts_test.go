@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oekit/authx/jwt"
+	"github.com/oekit/kitx/jwt"
 )
 
 // TestFlowAccessSignOptions RFC 9068 场景：WithAccessSignOptions 注入

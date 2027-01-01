@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oekit/authx/jwt"
+	"github.com/oekit/kitx/jwt"
 )
 
 // badRSAJWK 构造一条 kty=RSA 但 n 不是合法 base64url 的畸形条目（RFC 7517

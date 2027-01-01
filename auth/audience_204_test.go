@@ -8,8 +8,8 @@ import (
 
 	gojwt "github.com/golang-jwt/jwt/v5"
 
-	"github.com/oekit/authx/authz"
-	"github.com/oekit/authx/jwt"
+	"github.com/oekit/kitx/authz"
+	"github.com/oekit/kitx/jwt"
 )
 
 // #204 回归：User.Audience 签发为标准 aud 声明（OAuth 场景 = client_id），

@@ -6,13 +6,13 @@
 // # 为什么要这个包（治理审计 §4.1）
 //
 // oekit/middleware 的同名三件套（mw.Subject/mw.Authorizer/mw.TokenVerifier）
-// 签名绑定 hertz *app.RequestContext，authx（身份提供方仓）无法实现它们，
-// 两条身份栈没有共享契约——业务用 authx/jwt+authz 校验完身份，还要手写一段
+// 签名绑定 hertz *app.RequestContext，kitx（身份提供方仓）无法实现它们，
+// 两条身份栈没有共享契约——业务用 kitx/jwt+authz 校验完身份，还要手写一段
 // Claims→mw.Subject 的搬运代码才能接进 BearerTokenAuth/SmartAuth。本包把
-// 「必须单点」的身份协议形状收进身份提供方仓：authx 生态内的实现（Flow 校验
+// 「必须单点」的身份协议形状收进身份提供方仓：kitx 生态内的实现（Flow 校验
 // 面、casbin 鉴权后端等）面向本包编程，middleware 经薄适配器（mw 包
 // NewAuthxAuthorizer/NewAuthxTokenVerifier）接入——协议中立形状单点在
-// authx，RequestContext 摘取壳单点在 middleware。
+// kitx，RequestContext 摘取壳单点在 middleware。
 //
 // # 身份与传输面分离
 //
@@ -33,7 +33,7 @@
 //
 // 哨兵经 fmt.Errorf("...: %w", identity.ErrInvalidToken) 包装后仍被识别。
 // oekit/middleware 的 mw.ErrInvalidToken/mw.ErrForbidden 是本包哨兵的同值
-// 别名——authx 实现返回本包哨兵，middleware 侧 errors.Is 直接命中，两条
+// 别名——kitx 实现返回本包哨兵，middleware 侧 errors.Is 直接命中，两条
 // 身份栈的错误语义零翻译打通。
 //
 // # 下游接入形态

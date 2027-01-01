@@ -8,7 +8,7 @@ import (
 	gojwt "github.com/golang-jwt/jwt/v5"
 )
 
-// TestParseSymmetric_FutureIssuedAtRejected 回归 authx#396：解析侧缺省校验
+// TestParseSymmetric_FutureIssuedAtRejected 回归 kitx#396：解析侧缺省校验
 // iat（挂 gojwt.WithIssuedAt）——future-iat 超出 leeway 的令牌必须拒绝，
 // 不得放行后穿透以 iat 为锚点的用户级吊销（fail-open）。
 func TestParseSymmetric_FutureIssuedAtRejected(t *testing.T) {

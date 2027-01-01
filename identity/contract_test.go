@@ -7,21 +7,21 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oekit/authx/auth"
-	"github.com/oekit/authx/authz"
-	"github.com/oekit/authx/identity"
-	"github.com/oekit/authx/jwt"
+	"github.com/oekit/kitx/auth"
+	"github.com/oekit/kitx/authz"
+	"github.com/oekit/kitx/identity"
+	"github.com/oekit/kitx/jwt"
 )
 
 // 本文件是 identity 契约的回归面（#269，治理审计 §4.1）：
 //
-//  1. authx 栈自身可经中立契约实现 Authorizer/TokenVerifier——审计判定的缺口
-//     （「authx 无法实现 mw 的 hertz 绑定接口」）在本包落地后闭合，这里用
-//     authx/auth Flow（jwt 签发 + authz 撤销面）做参考实现证明可实现性；
+//  1. kitx 栈自身可经中立契约实现 Authorizer/TokenVerifier——审计判定的缺口
+//     （「kitx 无法实现 mw 的 hertz 绑定接口」）在本包落地后闭合，这里用
+//     kitx/auth Flow（jwt 签发 + authz 撤销面）做参考实现证明可实现性；
 //  2. 哨兵 401/403 分型经 %w 包装后仍被 errors.Is 识别（接入侧错误分型契约）；
 //  3. 闭包注入形态（AuthorizerFunc/TokenVerifierFunc）原样透传参数与返回值。
 
-// flowVerifier 是 authx/auth Flow 校验面的 identity.TokenVerifier 参考实现：
+// flowVerifier 是 kitx/auth Flow 校验面的 identity.TokenVerifier 参考实现：
 // ParseAccess（分型校验 + 双层撤销判定）→ identity.Subject 投影。这就是
 // 「身份提供方仓实现中立契约」的形态——不经任何 HTTP 框架类型。
 type flowVerifier struct{ flow *auth.Flow }
@@ -61,7 +61,7 @@ func newContractFlow(t *testing.T) *auth.Flow {
 	return flow
 }
 
-// TestFlowBackedVerifierImplementsContract 证明 authx 栈（auth.Flow）可以实现
+// TestFlowBackedVerifierImplementsContract 证明 kitx 栈（auth.Flow）可以实现
 // identity.TokenVerifier——协议中立契约在身份提供方仓内闭环（审计 §4.1）。
 func TestFlowBackedVerifierImplementsContract(t *testing.T) {
 	flow := newContractFlow(t)

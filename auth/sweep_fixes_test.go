@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oekit/authx/jwt"
+	"github.com/oekit/kitx/jwt"
 	bizerrors "github.com/oekit/pkg/errors"
 )
 
