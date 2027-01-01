@@ -1,4 +1,4 @@
-// Package authx（原 kitx） 是 oekit 的标识与校验工具仓。
+// Package kitx 是 oekit 的标识与校验工具仓（2027-01-01 自 authx 改回 kitx；2026-11-23 曾自 kitx 改名 authx）。
 //
 // 自 oekit/pkg v0.10.0 拆分而来，包含以下子包：
 //
@@ -19,11 +19,11 @@
 //     双 token 撤销、改密吊销钩子，错误分型 401/500 单点
 //   - identity：协议中立身份契约（#269，2026-11-28 治理审计 §4.1）——
 //     Subject/RequestInfo/Authorizer/TokenVerifier 零框架依赖形状单点，
-//     authx 生态实现面向它编程，middleware 经薄适配壳接入（两条身份栈
+//     kitx 生态实现面向它编程，middleware 经薄适配壳接入（两条身份栈
 //     共享契约，业务不再手搬 Claims）
 //   - pwd：密码策略与改密陈旧判定（#121）——弱口令拒绝面、历史防复用
 //     （fail-closed）、TokenStaleBefore 秒截断比较，纯 Go 零依赖
 //
 // 基础微工具（errors/stringx/timex/container 等）仍在 github.com/oekit/pkg。
 // 生命周期: Experimental
-package authx
+package kitx

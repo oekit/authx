@@ -1,4 +1,4 @@
-module github.com/oekit/authx
+module github.com/oekit/kitx
 
 go 1.26.0
 

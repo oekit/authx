@@ -9,15 +9,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oekit/authx/authz"
-	"github.com/oekit/authx/jwt"
-	"github.com/oekit/authx/uidgen"
+	"github.com/oekit/kitx/authz"
+	"github.com/oekit/kitx/jwt"
+	"github.com/oekit/kitx/uidgen"
 	"github.com/oekit/logx"
 	bizerrors "github.com/oekit/pkg/errors"
 )
 
 // log 是本包的懒解析日志器（SDK/基础包规范：Delegating，禁止 Default()）。
-var log = logx.Delegating("authx/auth")
+var log = logx.Delegating("kitx/auth")
 
 // User 是认证流的最小用户快照：登录方备好（IssuePair 消费），轮换期由
 // UserRepo 重新拉取（角色变更随轮换生效）。
@@ -215,7 +215,7 @@ func NewFlow(m *jwt.Manager, sessions authz.SessionRegistry, rev authz.Revoker, 
 	return f, nil
 }
 
-// IssuePair 签发尾段（#120）：成对签发 access+refresh（authx/jwt Manager
+// IssuePair 签发尾段（#120）：成对签发 access+refresh（kitx/jwt Manager
 // IssuePair，token_type 分型 + 独立 jti）并登记在线会话（设备/会话维度）。
 //
 // 不变式：**签发与登记一次落地**——会话登记失败时把刚签出的双令牌直接拉黑
@@ -598,7 +598,7 @@ func (f *Flow) issueTail(ctx context.Context, u *User, meta SessionMeta) (*Token
 		revokeErr := f.revokePair(ctx, "auth: 回收无主令牌", access, refresh)
 		return nil, errors.Join(err, revokeErr)
 	}
-	// 用户名从 User.Claims 注入（authx 不解析业务用户表，#218）——调用方未提供
+	// 用户名从 User.Claims 注入（kitx 不解析业务用户表，#218）——调用方未提供
 	// username 时为空串，Session.Username 可空。
 	username, _ := u.Claims["username"].(string)
 	sess := authz.Session{

@@ -12,7 +12,7 @@ type Subject struct {
 	// 形态可为空——「持有共享密钥」不等于「已识别用户」）。
 	UserID string
 	// Roles 角色集（RBAC 入口：casbin Enforce(sub, obj, act) 的 subject 维度；
-	// 与 authx/auth.User.Roles、jwt rolesClaim 同一口径的读取面投影）。
+	// 与 kitx/auth.User.Roles、jwt rolesClaim 同一口径的读取面投影）。
 	Roles []string
 	// Claims 透传上游认证结果（JWT claims / 网关身份头 / IdP introspect 响应），
 	// 业务侧自取 scope/tenant/username 等自定义字段；可为 nil。

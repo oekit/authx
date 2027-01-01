@@ -1,4 +1,4 @@
-// Package jwks 提供 JWKS 拉取/缓存/轮换验签助手（#343）：配合 authx/jwt 的
+// Package jwks 提供 JWKS 拉取/缓存/轮换验签助手（#343）：配合 kitx/jwt 的
 // WithKeyIDResolver 按 header kid 选 RSA 公钥，消费方（典型为 OIDC RP 验
 // id_token）不再自管 JWKS 端点拉取、缓存 TTL 与 kid 轮换细节。本包只做选钥，
 // 签名/exp/leeway 等校验语义完全复用 jwt.Parse（RS256-only、强制 exp、
@@ -58,7 +58,7 @@ import (
 )
 
 // log 是本包的懒解析日志器（SDK/基础包规范：Delegating，禁止 Default()）。
-var log = logx.Delegating("authx/jwt/jwks")
+var log = logx.Delegating("kitx/jwt/jwks")
 
 // ErrUnknownKeyID 表示 JWKS（含限流刷新后的最新快照）中不存在该 kid。
 // 与 jwt 的错误链纪律一致：ResolveKey 的错误会被 Parse 包进 ErrInvalidToken

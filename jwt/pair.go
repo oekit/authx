@@ -11,7 +11,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/oekit/authx/uidgen"
+	"github.com/oekit/kitx/uidgen"
 	bizerrors "github.com/oekit/pkg/errors"
 )
 

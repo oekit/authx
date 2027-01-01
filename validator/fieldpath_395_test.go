@@ -19,7 +19,7 @@ type path395Req struct {
 	Tags    []string       `json:"tags" validate:"omitempty,dive,alphanum"`
 }
 
-// TestValidate_NestedFieldPathsKept 回归 authx#395：结构化错误面必须保留
+// TestValidate_NestedFieldPathsKept 回归 kitx#395：结构化错误面必须保留
 // 字段路径（Namespace 优先）——嵌套/切片形态中同名叶字段不能互相静默覆盖，
 // Len() 与 len(Map()) 恒一致，字段路径（含切片下标）可辨。
 func TestValidate_NestedFieldPathsKept(t *testing.T) {
@@ -66,7 +66,7 @@ func TestValidate_NestedFieldPathsKept(t *testing.T) {
 	}
 }
 
-// TestValidationError_MapDisambiguatesDuplicatePaths 回归 authx#395：同字段
+// TestValidationError_MapDisambiguatesDuplicatePaths 回归 kitx#395：同字段
 // 路径出现多条错误时 Map() 不静默覆盖——首条保留原键、后续追加 #2/#3 序号，
 // 保证 len(Map()) == Len()。
 func TestValidationError_MapDisambiguatesDuplicatePaths(t *testing.T) {

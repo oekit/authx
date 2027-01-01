@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/oekit/authx/authz"
+	"github.com/oekit/kitx/authz"
 )
 
 // TestNewStoreRegistryRejectsTypedNil #405：构造期 nil 守卫必须覆盖 typed-nil

@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oekit/authx/authz"
-	"github.com/oekit/authx/jwt"
+	"github.com/oekit/kitx/authz"
+	"github.com/oekit/kitx/jwt"
 	bizerrors "github.com/oekit/pkg/errors"
 	"github.com/oekit/pkg/timex/clocktest"
 )

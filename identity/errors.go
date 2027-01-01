@@ -7,7 +7,7 @@ import "errors"
 // 中间件按「凭证无效」语义拒绝（mw.BearerTokenAuth 归 401，与静态 token
 // 不匹配同语义）。
 //
-// oekit/middleware 的 mw.ErrInvalidToken 是本哨兵的同值别名——authx 实现
+// oekit/middleware 的 mw.ErrInvalidToken 是本哨兵的同值别名——kitx 实现
 // 返回本哨兵，mw 侧 errors.Is 直接命中，两条身份栈的错误语义零翻译。
 var ErrInvalidToken = errors.New("identity: invalid token")
 

@@ -96,7 +96,7 @@ func (e *ValidationError) Errors() []FieldError {
 // 键为字段路径（顶层为 json 字段名；嵌套点分如 user.email，切片带下标如
 // tags[1]，见 FieldError.Field）。同一字段路径出现多条错误时，首条以原键
 // 保留、后续以 "key#2"、"key#3" 依次追加序号——保证 len(Map()) == Len()，
-// 不静默覆盖丢错（authx#395）。
+// 不静默覆盖丢错（kitx#395）。
 func (e *ValidationError) Map() map[string]string {
 	m := make(map[string]string, len(e.errors))
 	for _, fe := range e.errors {

@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oekit/authx/authz"
-	"github.com/oekit/authx/jwt"
+	"github.com/oekit/kitx/authz"
+	"github.com/oekit/kitx/jwt"
 	"github.com/oekit/pkg/timex/clocktest"
 )
 
 // #196 验收：下游把 MemRegistry 换成「SessionStore + StoreRegistry 编排」后，
-// authx/auth.Flow 的登录 / 轮换 / 登出 / 强踢链路零改动通过（Flow 只依赖
+// kitx/auth.Flow 的登录 / 轮换 / 登出 / 强踢链路零改动通过（Flow 只依赖
 // authz.SessionRegistry 契约）。
 func TestFlowWithStoreRegistry(t *testing.T) {
 	ctx := context.Background()

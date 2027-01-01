@@ -4,7 +4,7 @@
 > （三档分级、breaking 定义、since 复算公式、嵌套模块边界与 symbols remove 纪律）；
 > 本文件是其在本仓的实例化，字段语义以单源口径书为准。
 
-> 写给两拨人：**消费方开发者**——升级 authx 前想知道「哪个包敢随便升、哪个
+> 写给两拨人：**消费方开发者**——升级 kitx 前想知道「哪个包敢随便升、哪个
 > 要读 CHANGELOG」；**改本仓的 AI 代理与维护者**——改代码前先知道「这个级别
 > 允许我改什么」。
 >
@@ -50,16 +50,21 @@ breaking = 改已有导出符号的签名 / 改可观测语义 / 改默认值 / 
 
 **v0.14.0 基线**：仓与 module 改名 kitx → authx，CHANGELOG 显式公告「破坏性
 变更」（消费方必须改 import 前缀并抬到 v0.14.0；旧路径 `github.com/oekit/kitx`
-冻结在 v0.13.0）。当前 module 路径 `github.com/oekit/authx` 的版本承诺只能从
+冻结在 v0.13.0）。当前 module 路径 `github.com/oekit/kitx` 的版本承诺只能从
 改名后起算——v0.13.0 及更早的「承诺」是旧路径语义，对现 module 不构成承诺。
 因此 v0.14.0 时已存在的全部包，`since` ≥ v0.15.0（根包另有 v0.15.0 观测面
 breaking ⇒ v0.16.0；identity 为改名后新包，取首次落地版）。
+**v0.27.0 基线（2027-01-01 改回 kitx）**：仓与 module 改名 authx → kitx（反向
+v0.14.0 的 kitx→authx），CHANGELOG 显式公告「破坏性变更」（消费方改 import 前缀
+与 require 并抬到 v0.27.0；旧路径 `github.com/oekit/authx` 冻结在 v0.26.4）。
+下表 `since` 值保持不变（包级承诺面无语义变更；新 module 路径的承诺自 v0.27.0 起算）。
+
 下表 `since` 列即**承诺起点**，与 `api-lifecycle.yaml` 逐行严格一致
 （`--check-compat-doc` 门禁核对）：
 
 | 包 | 级别 | since | 说明 |
 |---|---|---|---|
-| `.`（包名 `authx`） | Experimental | v0.16.0 | 文档伞包（仅 doc.go），零导出面，不承诺兼容 |
+| `.`（包名 `kitx`） | Experimental | v0.16.0 | 文档伞包（仅 doc.go），零导出面，不承诺兼容 |
 | `auth` | Experimental | v0.15.0 | 认证流编排原语，零外部生产消费方，升级风险自负 |
 | `authz` | Experimental | v0.15.0 | 双 token 状态面原语，零外部生产消费方，升级风险自负 |
 | `authz/authztest` | Experimental | v0.15.0 | authz 存储契约套件（测试辅助件），升级风险自负 |
@@ -79,8 +84,8 @@ breaking ⇒ v0.16.0；identity 为改名后新包，取首次落地版）。
 
 定级不靠拍脑袋，逐包核两把尺：**实测下游消费方** + **历史 breaking**。
 
-消费方口径：`/Users/zhangyi/XiaomiMiMoProjects/oekit` 下除 `authx` 自身外的
-全部 git 仓，逐仓扫 HEAD 源码里 `github.com/oekit/authx` 及其子包的 Go import
+消费方口径：`/Users/zhangyi/XiaomiMiMoProjects/oekit` 下除 `kitx` 自身外的
+全部 git 仓，逐仓扫 HEAD 源码里 `github.com/oekit/kitx` 及其子包的 Go import
 （伞仓 `oekit/matrix.go` 的 BOM 元数据字符串不算 import）；「仓数 + import
 文件数」均写入 `api-lifecycle.yaml` 的 `reason`，测试文件单列。`since` 逐包按
 口径书第二节单一公式复算，并以 v0.14.0 module 改名为全仓承诺基线（见上）。
@@ -97,12 +102,12 @@ breaking ⇒ v0.16.0；identity 为改名后新包，取首次落地版）。
   波，契约面虽刻意收窄仍按「新包默认 Experimental」⇒ **Experimental**，
   `since` 记首次落地版 **v0.16.0**；Stable 晋升候选。
 - **auth / authz / authz/authztest / hash / pwd / uidgen**：oekit 工作区
-  外部生产消费 0 仓 / 0 文件（authx 仓内 auth↔jwt/authz/uidgen 编排互用、
+  外部生产消费 0 仓 / 0 文件（kitx 仓内 auth↔jwt/authz/uidgen 编排互用、
   authztest 仓内自用均不计入消费方）⇒ 按口径默认 **Experimental**；v0.14.0
   module 改名为各自最后已公告 breaking，`since` 统一记 **v0.15.0**（各自改名
   前的 breaking——uidgen v0.13.0 snowflake fail-closed 等——发生在旧 kitx
   路径版本线上，详见 `api-lifecycle.yaml` reason）。
-- **jwt**：oekit 工作区外部生产消费 0 仓 / 0 文件（authx 仓内 auth 编排自用
+- **jwt**：oekit 工作区外部生产消费 0 仓 / 0 文件（kitx 仓内 auth 编排自用
   不计入）⇒ 按口径默认 **Experimental**；v0.14.0 module 改名为最后已公告
   breaking；v0.23.0 清理 `claimsFromToken` 中不可达的 `gojwt.MapClaims`/值
   形态兼容回退分支（解析侧统一经 `*zeroTimeClaims`，未导出函数无第三方直接

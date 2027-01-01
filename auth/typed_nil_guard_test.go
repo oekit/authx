@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/oekit/authx/authz"
-	"github.com/oekit/authx/jwt"
+	"github.com/oekit/kitx/authz"
+	"github.com/oekit/kitx/jwt"
 )
 
 // TestNewFlowRejectsTypedNilDeps #405：NewFlow 的构造期 fail-fast 守卫必须覆盖

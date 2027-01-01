@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/oekit/authx/pwd"
+	"github.com/oekit/kitx/pwd"
 	"github.com/oekit/pkg/contextx"
 	"github.com/oekit/pkg/encoding"
 	bizerrors "github.com/oekit/pkg/errors"
@@ -17,8 +17,8 @@ import (
 // （黑名单条目、会话 AccessHash/RefreshHash）都必须经本函数派生，下游不再
 // 各写一份 sha256 口径（#119 下游实证：两份拷贝漂移即强踢失效）。
 // #208：哈希实现单源收编 pkg/encoding.Sha256Hex（逐行等价）——此前手写的
-// sha256.Sum256+hex.EncodeToString 正是「宣言靠注释对齐」的残留面；authx 本就
-// 依赖 pkg，单源落在 pkg，authx 侧零 sha256 实现。
+// sha256.Sum256+hex.EncodeToString 正是「宣言靠注释对齐」的残留面；kitx 本就
+// 依赖 pkg，单源落在 pkg，kitx 侧零 sha256 实现。
 // 入参是完整令牌串而非 jti：绑定到具体令牌形态（同一 jti 的两个令牌串不同、
 // 哈希不同，可分别吊销）。
 func TokenHash(token string) string {
@@ -46,14 +46,14 @@ func TokenHash(token string) string {
 // 陈旧判定口径单点在 pwd.TokenStaleBefore（秒截断比较：iat 与截断点同秒不判
 // 陈旧）——实现 RevokedUser 必须复用该口径，禁止另写一份比较。
 //
-// ⚠️ iat 是陈旧判定的锚点（authx#396）：iat 晚于截断点的 future-iat 令牌在此
-// 判定下恒「未陈旧」，用户级吊销对它零效果。解析侧必须开启 iat 校验——authx/jwt
+// ⚠️ iat 是陈旧判定的锚点（kitx#396）：iat 晚于截断点的 future-iat 令牌在此
+// 判定下恒「未陈旧」，用户级吊销对它零效果。解析侧必须开启 iat 校验——kitx/jwt
 // 缺省已挂 gojwt.WithIssuedAt（future-iat 超出 leeway 在解析期即拒绝）；自行
-// 解析令牌而不走 authx/jwt 的实现必须等价校验，否则持钥方预签的 future-iat
+// 解析令牌而不走 kitx/jwt 的实现必须等价校验，否则持钥方预签的 future-iat
 // 令牌可穿透用户级吊销（fail-open）。
 //
 // 存储故障契约：实现出错必须返回 error，**不得**把故障折叠成「未吊销」放行
-// （fail-open 是黑名单最危险的缺省）。消费侧（authx/auth）把查询故障归 500：
+// （fail-open 是黑名单最危险的缺省）。消费侧（kitx/auth）把查询故障归 500：
 // 既不放行、也不放大成 401 全站踢下线。
 type Revoker interface {
 	// Revoke 吊销单枚令牌：以 hash 记黑名单，条目 TTL=remaining。
