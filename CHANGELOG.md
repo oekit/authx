@@ -1,3 +1,7 @@
+## [v0.27.0] — 2027-01-01
+
+- BREAKING: 仓与 module 路径自 authx 改回 kitx（反向 2026-11-23 的 kitx→authx 改名）——go.mod module 与全部 import/文档同步；旧 module 路径 github.com/oekit/authx 冻结在 v0.26.4，消费方须改 import 前缀与 require 并抬到 v0.27.0
+
 ## [v0.26.4] — 2027-01-01
 
 - 矩阵依赖地板对齐：logx v0.20.1 → v0.20.2、pkg v0.94.3 → v0.94.4；无 API 变更
