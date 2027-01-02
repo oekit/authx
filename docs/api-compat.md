@@ -68,6 +68,7 @@ v0.14.0 的 kitx→authx），CHANGELOG 显式公告「破坏性变更」（消�
 | `auth` | Experimental | v0.15.0 | 认证流编排原语，零外部生产消费方，升级风险自负 |
 | `authz` | Experimental | v0.15.0 | 双 token 状态面原语，零外部生产消费方，升级风险自负 |
 | `authz/authztest` | Experimental | v0.15.0 | authz 存储契约套件（测试辅助件），升级风险自负 |
+| `authz/routecatalog` | Experimental | v0.27.0 | 通用路由权限匹配与覆盖核对，零外部生产消费方 |
 | `hash` | Experimental | v0.15.0 | 非密码学哈希助手，零外部消费方，升级风险自负 |
 | `identity` | Experimental | v0.16.0 | 协议中立身份契约（新包），不承诺兼容 |
 | `jwt` | Experimental | v0.23.0 | JWT 签发与校验，零外部生产消费方，升级风险自负；v0.23.0 清理不可达 MapClaims 回退分支（行为零变化） |

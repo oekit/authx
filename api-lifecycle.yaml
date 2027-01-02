@@ -62,6 +62,10 @@ packages:
     level: Experimental
     since: v0.15.0
     reason: authz 存储实现的契约套件（宿主自证 SessionStore/Revoker 语义的测试辅助件，#196/#548 契约化，含 NilCtxTreatedAsBackground 场景）。按本清单口径实测外部消费方 0 个仓 0 个 import 文件（kitx 仓内 store_contract_test 自用不计入）——按口径书「测试辅助件默认 Experimental」定级，升级风险自负。v0.10.0 首次落地；v0.14.0 BREAKING module 改名（见头部基线）为最后已公告 breaking，故 since 记 v0.15.0。
+  - pkg: authz/routecatalog
+    level: Experimental
+    since: v0.27.0
+    reason: 通用路由权限目录核对原语（Perm 路由匹配、段级前缀匹配、未登记写口与僵尸条目检查）。新落地包，零外部生产消费方，按新包默认定级 Experimental；不包含任何平台权限数据或 scope 映射。
   - pkg: hash
     level: Experimental
     since: v0.15.0
