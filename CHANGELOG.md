@@ -1,3 +1,9 @@
+## [v0.27.1] — 2027-01-02
+
+- authz：新增 routecatalog 通用路由目录覆盖助手（route catalog coverage helpers）（#434）
+- docs(kitx): authz / routecatalog 登记 API lifecycle（#435）
+- build: 矩阵依赖地板对齐（pkg v0.95.1）（#433）
+
 ## [v0.27.0] — 2027-01-01
 
 - BREAKING: 仓与 module 路径自 authx 改回 kitx（反向 2026-11-23 的 kitx→authx 改名）——go.mod module 与全部 import/文档同步；旧 module 路径 github.com/oekit/authx 冻结在 v0.26.4，消费方须改 import 前缀与 require 并抬到 v0.27.0
